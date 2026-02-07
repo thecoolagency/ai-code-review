@@ -8,6 +8,17 @@ const MAX_PATCH_COUNT = process.env.MAX_PATCH_LENGTH
   : Infinity;
 
 export const robot = (app: Probot) => {
+  const getDiffPosition = (patch: string): number | null => {
+    const lines = patch.split('\n');
+    for (let index = 0; index < lines.length; index++) {
+      const line = lines[index];
+      if (line.startsWith('+') && !line.startsWith('+++')) {
+        return index + 1;
+      }
+    }
+    return null;
+  };
+
   const loadChat = async (context: Context) => {
     if (process.env.OPENAI_API_KEY) {
       return new Chat(process.env.OPENAI_API_KEY);
@@ -129,6 +140,13 @@ export const robot = (app: Probot) => {
           const res = await chat?.codeReview(patch);
 
           if (!!res) {
+            const position = getDiffPosition(patch);
+            if (position === null) {
+              console.log(
+                `No valid diff position found for ${file.filename}, skipping comment`
+              );
+              continue;
+            }
             await context.octokit.pulls.createReviewComment({
               repo: repo.repo,
               owner: repo.owner,
@@ -136,7 +154,7 @@ export const robot = (app: Probot) => {
               commit_id: commits[commits.length - 1].sha,
               path: file.filename,
               body: res,
-              position: patch.split('\n').length - 1,
+              position,
             });
           }
         } catch (e) {
