@@ -3,7 +3,7 @@ import { Context, Probot } from 'probot';
 import { Chat } from './chat.js';
 
 const OPENAI_API_KEY = 'OPENAI_API_KEY';
-const MAX_PATCH_COUNT = process.env.MAX_PATCH_LENGTH
+const MAX_PATCH_LENGTH = process.env.MAX_PATCH_LENGTH
   ? +process.env.MAX_PATCH_LENGTH
   : Infinity;
 
@@ -35,7 +35,7 @@ export const robot = (app: Probot) => {
         repo: repo.repo,
         owner: repo.owner,
         issue_number: context.pullRequest().pull_number,
-        body: `Seems you are using me but didn't get OPENAI_API_KEY seted in Variables/Secrets for this repo. you could follow [readme](https://github.com/thecoolagency/ChatGPT-CodeReview) for more information`,
+        body: `Seems you are using me but didn't set OPENAI_API_KEY in Variables/Secrets for this repo. You could follow the [readme](https://github.com/thecoolagency/ChatGPT-CodeReview) for more information.`,
       });
       return null;
     }
@@ -59,8 +59,8 @@ export const robot = (app: Probot) => {
         pull_request.locked ||
         pull_request.draft
       ) {
-        console.log('invalid event paylod');
-        return 'invalid event paylod';
+        console.log('invalid event payload');
+        return 'invalid event payload';
       }
 
       const target_label = process.env.TARGET_LABEL;
@@ -92,17 +92,19 @@ export const robot = (app: Probot) => {
           head: commits[commits.length - 1].sha,
         });
 
-        const ignoreList = (process.env.IGNORE || process.env.ignore || '')
-          .split('\n')
-          .filter((v) => v !== '');
-
         const filesNames = files?.map((file) => file.filename) || [];
-        changedFiles = changedFiles?.filter(
-          (file) =>
-            filesNames.includes(file.filename) &&
-            !ignoreList.includes(file.filename)
+        changedFiles = changedFiles?.filter((file) =>
+          filesNames.includes(file.filename)
         );
       }
+
+      const ignoreList = (process.env.IGNORE || process.env.ignore || '')
+        .split('\n')
+        .filter((v) => v !== '');
+
+      changedFiles = changedFiles?.filter(
+        (file) => !ignoreList.includes(file.filename)
+      );
 
       if (!changedFiles?.length) {
         console.log('no change found');
@@ -119,9 +121,9 @@ export const robot = (app: Probot) => {
           continue;
         }
 
-        if (!patch || patch.length > MAX_PATCH_COUNT) {
+        if (!patch || patch.length > MAX_PATCH_LENGTH) {
           console.log(
-            `${file.filename} skipped caused by its diff is too large`
+            `${file.filename} skipped because its diff is too large`
           );
           continue;
         }
@@ -133,7 +135,7 @@ export const robot = (app: Probot) => {
               repo: repo.repo,
               owner: repo.owner,
               pull_number: context.pullRequest().pull_number,
-              commit_id: commits[commits.length - 1].sha,
+              commit_id: context.payload.pull_request.head.sha,
               path: file.filename,
               body: res,
               position: patch.split('\n').length - 1,

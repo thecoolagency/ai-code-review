@@ -1,0 +1,27 @@
+{
+  "action": "opened",
+  "number": 1,
+  "pull_request": {
+    "number": 1,
+    "state": "open",
+    "locked": false,
+    "draft": false,
+    "labels": [],
+    "html_url": "https://github.com/hiimbex/testing-things/pull/1",
+    "base": {
+      "sha": "base-sha"
+    },
+    "head": {
+      "sha": "head-sha"
+    }
+  },
+  "repository": {
+    "name": "testing-things",
+    "owner": {
+      "login": "hiimbex"
+    }
+  },
+  "installation": {
+    "id": 2
+  }
+}
