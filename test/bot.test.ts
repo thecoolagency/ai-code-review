@@ -1,0 +1,179 @@
+import nock from 'nock';
+import fs from 'fs';
+import path from 'path';
+import { Probot, ProbotOctokit } from 'probot';
+
+const mockCodeReview = jest.fn();
+
+jest.mock('../src/chat', () => ({
+  Chat: jest.fn().mockImplementation(() => ({
+    codeReview: mockCodeReview,
+  })),
+}));
+
+import { robot } from '../src/bot';
+import payload from './fixtures/pull_request.opened.json';
+
+const privateKey = fs.readFileSync(
+  path.join(__dirname, 'fixtures/mock-cert.pem'),
+  'utf-8'
+);
+
+const PATCH = [
+  '@@ -1,3 +1,4 @@',
+  ' line one',
+  '+line two',
+  ' line three',
+].join('\n');
+
+const compareResponse = {
+  commits: [{ sha: 'head-sha' }],
+  files: [
+    {
+      filename: 'src/example.ts',
+      status: 'modified',
+      patch: PATCH,
+    },
+  ],
+};
+
+const mockAccessToken = () =>
+  nock('https://api.github.com')
+    .post('/app/installations/2/access_tokens')
+    .reply(200, {
+      token: 'test',
+      permissions: { pull_requests: 'write' },
+    });
+
+const mockCompare = (response: object = compareResponse) =>
+  nock('https://api.github.com')
+    .get('/repos/hiimbex/testing-things/compare/base-sha...head-sha')
+    .reply(200, response);
+
+describe('code review bot', () => {
+  let probot: Probot;
+
+  beforeEach(() => {
+    nock.disableNetConnect();
+    process.env.OPENAI_API_KEY = 'test-key';
+    delete process.env.TARGET_LABEL;
+    delete process.env.IGNORE;
+
+    mockCodeReview.mockReset();
+    mockCodeReview.mockResolvedValue('Looks good to me!');
+
+    probot = new Probot({
+      appId: 123,
+      privateKey,
+      Octokit: ProbotOctokit.defaults({
+        retry: { enabled: false },
+        throttle: { enabled: false },
+      }),
+    });
+    probot.load(robot);
+  });
+
+  afterEach(() => {
+    nock.cleanAll();
+    nock.enableNetConnect();
+    delete process.env.OPENAI_API_KEY;
+    delete process.env.TARGET_LABEL;
+    delete process.env.IGNORE;
+  });
+
+  test('posts a review comment for a changed file on pull_request.opened', async () => {
+    mockAccessToken();
+    mockCompare();
+
+    const commentMock = nock('https://api.github.com')
+      .post(
+        '/repos/hiimbex/testing-things/pulls/1/comments',
+        (body: any) => {
+          expect(body).toMatchObject({
+            path: 'src/example.ts',
+            body: 'Looks good to me!',
+            commit_id: 'head-sha',
+          });
+          return true;
+        }
+      )
+      .reply(200);
+
+    await probot.receive({ name: 'pull_request', payload } as any);
+
+    expect(commentMock.pendingMocks()).toStrictEqual([]);
+    expect(mockCodeReview).toHaveBeenCalledWith(PATCH);
+  });
+
+  test('skips files listed in IGNORE on pull_request.opened', async () => {
+    process.env.IGNORE = 'src/example.ts';
+
+    mockAccessToken();
+    mockCompare();
+
+    // No comment endpoint mocked: any attempt to post would throw via nock.
+    await probot.receive({ name: 'pull_request', payload } as any);
+
+    expect(mockCodeReview).not.toHaveBeenCalled();
+  });
+
+  test('skips removed files', async () => {
+    mockAccessToken();
+    mockCompare({
+      commits: [{ sha: 'head-sha' }],
+      files: [
+        { filename: 'src/gone.ts', status: 'removed', patch: PATCH },
+      ],
+    });
+
+    await probot.receive({ name: 'pull_request', payload } as any);
+
+    expect(mockCodeReview).not.toHaveBeenCalled();
+  });
+
+  test('does nothing when TARGET_LABEL is set and PR is unlabeled', async () => {
+    process.env.TARGET_LABEL = 'ai-review';
+
+    mockAccessToken();
+
+    // No compare or comment endpoints mocked: reaching them would fail.
+    await probot.receive({ name: 'pull_request', payload } as any);
+
+    expect(mockCodeReview).not.toHaveBeenCalled();
+  });
+
+  test('reviews when TARGET_LABEL is set and PR has the label', async () => {
+    process.env.TARGET_LABEL = 'ai-review';
+
+    const labeledPayload = JSON.parse(JSON.stringify(payload));
+    labeledPayload.pull_request.labels = [{ name: 'ai-review' }];
+
+    mockAccessToken();
+    mockCompare();
+
+    const commentMock = nock('https://api.github.com')
+      .post('/repos/hiimbex/testing-things/pulls/1/comments')
+      .reply(200);
+
+    await probot.receive({
+      name: 'pull_request',
+      payload: labeledPayload,
+    } as any);
+
+    expect(commentMock.pendingMocks()).toStrictEqual([]);
+  });
+
+  test('does nothing for draft pull requests', async () => {
+    const draftPayload = JSON.parse(JSON.stringify(payload));
+    draftPayload.pull_request.draft = true;
+
+    mockAccessToken();
+
+    await probot.receive({
+      name: 'pull_request',
+      payload: draftPayload,
+    } as any);
+
+    expect(mockCodeReview).not.toHaveBeenCalled();
+  });
+});

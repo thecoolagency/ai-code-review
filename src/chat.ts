@@ -1,4 +1,14 @@
 import { ChatGPTAPI } from 'chatgpt';
+
+const parseNumberEnv = (value: string | undefined): number | undefined => {
+  if (value === undefined || value === '') {
+    return undefined;
+  }
+
+  const parsed = Number(value);
+  return Number.isNaN(parsed) ? undefined : parsed;
+};
+
 export class Chat {
   private chatAPI: ChatGPTAPI;
 
@@ -9,27 +19,25 @@ export class Chat {
         process.env.OPENAI_API_ENDPOINT || 'https://api.openai.com/v1',
       completionParams: {
         model: process.env.MODEL || 'gpt-4',
-        temperature: +(process.env.temperature || 0) || 1,
-        top_p: +(process.env.top_p || 0) || 1,
-        max_tokens: process.env.max_tokens
-          ? +process.env.max_tokens
-          : undefined,
+        temperature: parseNumberEnv(process.env.temperature) ?? 1,
+        top_p: parseNumberEnv(process.env.top_p) ?? 1,
+        max_tokens: parseNumberEnv(process.env.max_tokens),
       },
     });
   }
 
   private generatePrompt = (patch: string) => {
     const answerLanguage = process.env.LANGUAGE
-      ? `Answer me in ${process.env.LANGUAGE},`
+      ? ` Answer me in ${process.env.LANGUAGE}.`
       : '';
 
     const prompt =
       process.env.PROMPT ||
-        'Below is a code patch, please help me do a brief code review on it. Any bug risks and/or improvement suggestions are welcome:';
+      'Below is a code patch, please help me do a brief code review on it. Any bug risks and/or improvement suggestions are welcome:';
 
-    return `${prompt}, ${answerLanguage}:
-    ${patch}
-    `;
+    return `${prompt}${answerLanguage}
+${patch}
+`;
   };
 
   public codeReview = async (patch: string) => {

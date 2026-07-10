@@ -2,17 +2,51 @@
 
 > A code review robot powered by ChatGPT
 
+When a pull request is opened or updated, the bot fetches the diff of each
+changed file, asks the OpenAI API for a brief review, and posts the response
+as a review comment on the pull request.
+
 ## Install
 
-Install: [apps/codereview-ai-tca](https://github.com/apps/codereview-ai-tca);
+Install: [apps/codereview-ai-tca](https://github.com/apps/codereview-ai-tca)
 
 ### Configuration
 
-1. Go to the repo homepage which you want integrate this bot
-2. click `settings`
-3. click `actions` under `secrets and variables`
-4. Change to `Variables` tab, create a new variable `OPENAI_API_KEY` with the value of your open api key (For Github Action integration, set it in secrets)
+1. Go to the repo homepage which you want to integrate this bot with
+2. Click `Settings`
+3. Click `Actions` under `Secrets and variables`
+4. Change to the `Variables` tab and create a new variable `OPENAI_API_KEY`
+   with the value of your OpenAI API key (for the GitHub Action integration,
+   set it in `Secrets` instead)
 
 ### Start using
 
-After `git push` update the pull request, the app bot will re-review the changed files
+After `git push` updates the pull request, the bot will re-review the changed
+files.
+
+## Environment variables
+
+All of these are optional and can be set as environment variables (or as
+`env` entries when running the GitHub Action):
+
+| Variable | Description | Default |
+| --- | --- | --- |
+| `OPENAI_API_KEY` | OpenAI API key. If unset, the bot reads the `OPENAI_API_KEY` Actions variable of the target repo. | — |
+| `OPENAI_API_ENDPOINT` | OpenAI-compatible API base URL. | `https://api.openai.com/v1` |
+| `MODEL` | Model used for reviews. | `gpt-4` |
+| `PROMPT` | Custom review prompt prepended to each patch. | A brief code-review instruction |
+| `LANGUAGE` | Natural language the review should be written in (e.g. `Chinese`, `French`). | Model default (English) |
+| `temperature` | Sampling temperature passed to the model (`0` is allowed). | `1` |
+| `top_p` | Nucleus sampling parameter (`0` is allowed). | `1` |
+| `max_tokens` | Maximum tokens in the model response. | Model default |
+| `MAX_PATCH_LENGTH` | Skip files whose patch exceeds this many characters. | Unlimited |
+| `IGNORE` | Newline-separated list of file paths to skip. | — |
+| `TARGET_LABEL` | If set, only review pull requests carrying this label. | — |
+
+## Development
+
+```sh
+npm install   # install dependencies
+npm test      # run the jest test suite
+npm run build # build the Vercel bundle and the GitHub Action bundle
+```
