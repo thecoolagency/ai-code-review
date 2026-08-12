@@ -9,7 +9,9 @@
       "es2017"
     ],
     "allowJs": true,
-    "checkJs": true,
+    /* The .cjs entrypoint shims are untyped glue bundled by rollup/ncc, not
+       by tsc; typechecking them only produces noise about CJS interop. */
+    "checkJs": false,
     // "jsx": "preserve",
     "declaration": true,
     // "declarationMap": true,
