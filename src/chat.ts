@@ -1,4 +1,7 @@
-import { ChatGPTAPI } from 'chatgpt';
+import OpenAI from 'openai';
+
+const DEFAULT_PROMPT =
+  'Below is a code patch, please help me do a brief code review on it. Any bug risks and/or improvement suggestions are welcome:';
 
 const parseNumberEnv = (value: string | undefined): number | undefined => {
   if (value === undefined || value === '') {
@@ -10,19 +13,16 @@ const parseNumberEnv = (value: string | undefined): number | undefined => {
 };
 
 export class Chat {
-  private chatAPI: ChatGPTAPI;
+  private client: OpenAI;
 
   constructor(apikey: string) {
-    this.chatAPI = new ChatGPTAPI({
+    this.client = new OpenAI({
       apiKey: apikey,
-      apiBaseUrl:
-        process.env.OPENAI_API_ENDPOINT || 'https://api.openai.com/v1',
-      completionParams: {
-        model: process.env.MODEL || 'gpt-4',
-        temperature: parseNumberEnv(process.env.temperature) ?? 1,
-        top_p: parseNumberEnv(process.env.top_p) ?? 1,
-        max_tokens: parseNumberEnv(process.env.max_tokens),
-      },
+      baseURL: process.env.OPENAI_API_ENDPOINT || 'https://api.openai.com/v1',
+      // A hung request would otherwise stall the whole review loop, since
+      // files are reviewed sequentially.
+      timeout: parseNumberEnv(process.env.OPENAI_TIMEOUT_MS) ?? 120_000,
+      maxRetries: parseNumberEnv(process.env.OPENAI_MAX_RETRIES) ?? 2,
     });
   }
 
@@ -31,26 +31,37 @@ export class Chat {
       ? ` Answer me in ${process.env.LANGUAGE}.`
       : '';
 
-    const prompt =
-      process.env.PROMPT ||
-      'Below is a code patch, please help me do a brief code review on it. Any bug risks and/or improvement suggestions are welcome:';
+    const prompt = process.env.PROMPT || DEFAULT_PROMPT;
 
     return `${prompt}${answerLanguage}
 ${patch}
 `;
   };
 
-  public codeReview = async (patch: string) => {
+  public codeReview = async (patch: string): Promise<string> => {
     if (!patch) {
       return '';
     }
 
     console.time('code-review cost');
-    const prompt = this.generatePrompt(patch);
 
-    const res = await this.chatAPI.sendMessage(prompt);
+    try {
+      const res = await this.client.chat.completions.create({
+        model: process.env.MODEL || 'gpt-4',
+        temperature: parseNumberEnv(process.env.temperature) ?? 1,
+        top_p: parseNumberEnv(process.env.top_p) ?? 1,
+        max_tokens: parseNumberEnv(process.env.max_tokens),
+        messages: [
+          {
+            role: 'user',
+            content: this.generatePrompt(patch),
+          },
+        ],
+      });
 
-    console.timeEnd('code-review cost');
-    return res.text;
+      return res.choices[0]?.message?.content?.trim() || '';
+    } finally {
+      console.timeEnd('code-review cost');
+    }
   };
 }

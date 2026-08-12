@@ -1,11 +1,27 @@
 import { Context, Probot } from 'probot';
 
 import { Chat } from './chat.js';
+import { reviewAnchorLine } from './diff.js';
 
 const OPENAI_API_KEY = 'OPENAI_API_KEY';
 const MAX_PATCH_LENGTH = process.env.MAX_PATCH_LENGTH
   ? +process.env.MAX_PATCH_LENGTH
   : Infinity;
+
+const postFallbackComment = (
+  context: Context,
+  filename: string,
+  body: string
+) => {
+  const repo = context.repo();
+
+  return context.octokit.issues.createComment({
+    repo: repo.repo,
+    owner: repo.owner,
+    issue_number: context.pullRequest().pull_number,
+    body: `**\`${filename}\`**\n\n${body}`,
+  });
+};
 
 export const robot = (app: Probot) => {
   const loadChat = async (context: Context) => {
@@ -130,7 +146,18 @@ export const robot = (app: Probot) => {
         try {
           const res = await chat?.codeReview(patch);
 
-          if (!!res) {
+          if (!res) {
+            continue;
+          }
+
+          const line = reviewAnchorLine(patch);
+
+          if (line === null) {
+            await postFallbackComment(context, file.filename, res);
+            continue;
+          }
+
+          try {
             await context.octokit.pulls.createReviewComment({
               repo: repo.repo,
               owner: repo.owner,
@@ -138,8 +165,18 @@ export const robot = (app: Probot) => {
               commit_id: context.payload.pull_request.head.sha,
               path: file.filename,
               body: res,
-              position: patch.split('\n').length - 1,
+              line,
+              side: 'RIGHT',
             });
+          } catch (e) {
+            // An anchored comment can still be rejected (for example when the
+            // head moved on between the compare and the write). Falling back
+            // to a plain PR comment keeps the review rather than dropping it.
+            console.error(
+              `anchored comment for ${file.filename} failed, falling back`,
+              e
+            );
+            await postFallbackComment(context, file.filename, res);
           }
         } catch (e) {
           console.error(`review ${file.filename} failed`, e);

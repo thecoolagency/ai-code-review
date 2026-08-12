@@ -93,7 +93,11 @@ describe('code review bot', () => {
             path: 'src/example.ts',
             body: 'Looks good to me!',
             commit_id: 'head-sha',
+            // PATCH adds a single line at post-image line 2.
+            line: 2,
+            side: 'RIGHT',
           });
+          expect(body).not.toHaveProperty('position');
           return true;
         }
       )
@@ -103,6 +107,57 @@ describe('code review bot', () => {
 
     expect(commentMock.pendingMocks()).toStrictEqual([]);
     expect(mockCodeReview).toHaveBeenCalledWith(PATCH);
+  });
+
+  test('falls back to a PR comment when the patch has no anchorable line', async () => {
+    const deletionOnly = ['@@ -1,2 +0,0 @@', '-gone one', '-gone two'].join(
+      '\n'
+    );
+
+    mockAccessToken();
+    mockCompare({
+      commits: [{ sha: 'head-sha' }],
+      files: [
+        {
+          filename: 'src/example.ts',
+          status: 'modified',
+          patch: deletionOnly,
+        },
+      ],
+    });
+
+    const issueCommentMock = nock('https://api.github.com')
+      .post('/repos/hiimbex/testing-things/issues/1/comments', (body: any) => {
+        expect(body.body).toContain('src/example.ts');
+        expect(body.body).toContain('Looks good to me!');
+        return true;
+      })
+      .reply(200);
+
+    await probot.receive({ name: 'pull_request', payload } as any);
+
+    expect(issueCommentMock.pendingMocks()).toStrictEqual([]);
+  });
+
+  test('falls back to a PR comment when the anchored comment is rejected', async () => {
+    mockAccessToken();
+    mockCompare();
+
+    const rejectedMock = nock('https://api.github.com')
+      .post('/repos/hiimbex/testing-things/pulls/1/comments')
+      .reply(422, { message: 'line must be part of the diff' });
+
+    const issueCommentMock = nock('https://api.github.com')
+      .post('/repos/hiimbex/testing-things/issues/1/comments', (body: any) => {
+        expect(body.body).toContain('Looks good to me!');
+        return true;
+      })
+      .reply(200);
+
+    await probot.receive({ name: 'pull_request', payload } as any);
+
+    expect(rejectedMock.pendingMocks()).toStrictEqual([]);
+    expect(issueCommentMock.pendingMocks()).toStrictEqual([]);
   });
 
   test('skips files listed in IGNORE on pull_request.opened', async () => {
