@@ -47,7 +47,7 @@ ${patch}
 
     try {
       const res = await this.client.chat.completions.create({
-        model: process.env.MODEL || 'gpt-4',
+        model: process.env.MODEL || 'gpt-4o',
         temperature: parseNumberEnv(process.env.temperature) ?? 1,
         top_p: parseNumberEnv(process.env.top_p) ?? 1,
         max_tokens: parseNumberEnv(process.env.max_tokens),
