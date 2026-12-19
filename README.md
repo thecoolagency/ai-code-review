@@ -33,7 +33,7 @@ All of these are optional and can be set as environment variables (or as
 | --- | --- | --- |
 | `OPENAI_API_KEY` | OpenAI API key. If unset, the bot reads the `OPENAI_API_KEY` Actions variable of the target repo. | — |
 | `OPENAI_API_ENDPOINT` | OpenAI-compatible API base URL. Any provider implementing `/chat/completions` works. | `https://api.openai.com/v1` |
-| `MODEL` | Model used for reviews. Any model the endpoint serves; set it to whatever is current for you, e.g. `gpt-4o-mini` to cut cost. | `gpt-4o` |
+| `MODEL` | Model used for reviews. Any model the endpoint serves; set it to whatever is current for you, e.g. `gpt-5.6-luna` to cut cost. | `gpt-5.6-terra` |
 | `PROMPT` | Custom review prompt prepended to each patch. | A brief code-review instruction |
 | `LANGUAGE` | Natural language the review should be written in (e.g. `Chinese`, `French`). | Model default (English) |
 | `temperature` | Sampling temperature passed to the model (`0` is allowed). | `1` |
