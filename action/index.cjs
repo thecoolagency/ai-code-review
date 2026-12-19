@@ -198655,7 +198655,7 @@ ${patch}
             console.time('code-review cost');
             try {
                 const res = yield this.client.chat.completions.create({
-                    model: process.env.MODEL || 'gpt-4o',
+                    model: process.env.MODEL || 'gpt-5.6-terra',
                     temperature: (_c = parseNumberEnv(process.env.temperature)) !== null && _c !== void 0 ? _c : 1,
                     top_p: (_d = parseNumberEnv(process.env.top_p)) !== null && _d !== void 0 ? _d : 1,
                     max_tokens: parseNumberEnv(process.env.max_tokens),
