@@ -39,7 +39,12 @@ jobs:
     #
     # Node is pinned rather than matrixed because the point is a single
     # deterministic answer; ncc output could differ between major versions,
-    # and comparing two of them would only produce noise.
+    # and comparing two of them would only produce noise. Note that
+    # node-version: 22 and ubuntu-latest both float, so a future update could
+    # in principle change the output. That is accepted: the failure mode is a
+    # loud job whose stated remedy, rebuild and commit, is also the correct
+    # response, rather than a silent miss. An exact pin would need manual
+    # bumping to stay current.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -51,7 +56,14 @@ jobs:
       - run: npm run build
       - name: Fail if the committed bundle is stale
         run: |
-          if ! git diff --exit-code -- action/; then
+          # git diff reports tracked files only, so a build that started
+          # emitting a new file under action/ would leave it untracked and
+          # slip through. --untracked-files=all closes that. Nothing under
+          # action/ is gitignored, so nothing is silently excluded either.
+          if [ -n "$(git status --porcelain --untracked-files=all -- action/)" ]; then
+            git status --short --untracked-files=all -- action/
+            # Truncated: index.cjs alone is ~8 MB and would bury the log.
+            git diff -- action/ | head -100
             echo "::error::action/ differs from a fresh build. Run 'npm run build' and commit the result."
             exit 1
           fi
