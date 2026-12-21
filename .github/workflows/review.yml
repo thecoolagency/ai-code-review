@@ -24,8 +24,21 @@ jobs:
     # The alternative that would let forks be reviewed, pull_request_target,
     # hands repository secrets and a write token to untrusted fork code. That
     # is not a trade worth making on a public repository.
-    if: github.event.pull_request.head.repo.fork == false
+    #
+    # Dependabot is excluded for the same reason. Its pull requests are
+    # branches in this repository, so the fork check does not catch them, but
+    # it does not receive normal Actions secrets. Note that Dependabot
+    # security updates can be switched on in repository settings without a
+    # .github/dependabot.yml existing, so the absence of that file does not
+    # mean these pull requests cannot appear.
+    if: >-
+      github.event.pull_request.head.repo.fork == false &&
+      github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
+    # A stuck API call should not hold a runner, or bill for one, indefinitely.
+    # 15 rather than 10: the bot makes one API call per changed file in series,
+    # so a wide pull request legitimately takes a while.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -38,6 +51,12 @@ jobs:
           # Every build regenerates the committed action bundle, which is
           # ~8 MB. Without these, a rebuild PR would ship the whole thing to
           # the API. MAX_PATCH_LENGTH is a backstop; these are the real guard.
+          #
+          # These are exact, repository-root-relative paths, NOT globs.
+          # src/bot.ts splits IGNORE on newlines and tests with
+          # ignoreList.includes(file.filename), which is string equality. A
+          # pattern such as **/package-lock.json would match nothing and
+          # silently disable the entry.
           IGNORE: |
             package-lock.json
             action/index.cjs
