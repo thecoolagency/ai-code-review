@@ -31,9 +31,14 @@ jobs:
     # security updates can be switched on in repository settings without a
     # .github/dependabot.yml existing, so the absence of that file does not
     # mean these pull requests cannot appear.
+    #
+    # Test the pull request's author, not github.actor. github.actor is
+    # whoever triggered this particular event, so on a Dependabot pull
+    # request that a human then pushes to, actor is the human and the guard
+    # would let the job run. The author does not change.
     if: >-
       github.event.pull_request.head.repo.fork == false &&
-      github.actor != 'dependabot[bot]'
+      github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     # A stuck API call should not hold a runner, or bill for one, indefinitely.
     # 15 rather than 10: the bot makes one API call per changed file in series,
