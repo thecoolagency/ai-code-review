@@ -1,0 +1,36 @@
+name: Code Review
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+
+# Only the write needed to post review comments. Note that pull_request from a
+# fork receives no secrets, so fork PRs are not reviewed. That is deliberate:
+# the alternative, pull_request_target, would expose repository secrets and a
+# write token to untrusted fork code, which matters now the repo is public.
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Review changed files
+        uses: ./
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          MAX_PATCH_LENGTH: 10000
+          # Every build regenerates the committed action bundle, which is
+          # ~8 MB. Without these, a rebuild PR would ship the whole thing to
+          # the API. MAX_PATCH_LENGTH is a backstop; these are the real guard.
+          IGNORE: |
+            package-lock.json
+            action/index.cjs
