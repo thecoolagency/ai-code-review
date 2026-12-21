@@ -30,3 +30,28 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+
+  bundle:
+    # The GitHub Action runs the committed bundle at action/index.cjs, not
+    # src/. Nothing enforced that the two agreed, so a change to src/ could
+    # ship with a stale bundle and the action would silently run old code.
+    # Rebuild and fail if the result differs from what is committed.
+    #
+    # Node is pinned rather than matrixed because the point is a single
+    # deterministic answer; ncc output could differ between major versions,
+    # and comparing two of them would only produce noise.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Fail if the committed bundle is stale
+        run: |
+          if ! git diff --exit-code -- action/; then
+            echo "::error::action/ differs from a fresh build. Run 'npm run build' and commit the result."
+            exit 1
+          fi
