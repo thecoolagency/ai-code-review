@@ -6,6 +6,12 @@ on:
       - main
   pull_request:
 
+# Superseded runs on the same ref are pointless work; cancel them so a rapid
+# series of pushes only pays for the newest commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
