@@ -2,12 +2,11 @@ name: Code Review
 
 on:
   pull_request:
-    types: [opened, synchronize]
+    # reopened and ready_for_review matter because the bot skips drafts and
+    # a reopen carries no new commit, so neither would otherwise be reviewed.
+    types: [opened, reopened, ready_for_review, synchronize]
 
-# Only the write needed to post review comments. Note that pull_request from a
-# fork receives no secrets, so fork PRs are not reviewed. That is deliberate:
-# the alternative, pull_request_target, would expose repository secrets and a
-# write token to untrusted fork code, which matters now the repo is public.
+# Only the write needed to post review comments.
 permissions:
   contents: read
   pull-requests: write
@@ -18,6 +17,14 @@ concurrency:
 
 jobs:
   review:
+    # Fork pull requests receive no secrets, so OPENAI_API_KEY would be empty
+    # and the action would post its "you didn't set OPENAI_API_KEY" comment on
+    # every one. Skip them rather than leave that noise.
+    #
+    # The alternative that would let forks be reviewed, pull_request_target,
+    # hands repository secrets and a write token to untrusted fork code. That
+    # is not a trade worth making on a public repository.
+    if: github.event.pull_request.head.repo.fork == false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
