@@ -12,6 +12,14 @@ import {
  * ENCRYPTION_KEY environment variable, never in the database. GCM is
  * authenticated, so a row tampered with in the database fails to decrypt
  * rather than yielding attacker-chosen plaintext.
+ *
+ * Every envelope is also bound to where it is stored, by passing that as
+ * additional authenticated data. Authentication alone says a ciphertext was
+ * produced under the master key; it does not say it belongs in the row it was
+ * read from. Without this, a key copied from one installation's row into
+ * another's would decrypt cleanly there, and that installation would bill its
+ * reviews to the first customer's account. The context is required rather
+ * than optional so that a new call site cannot silently omit it.
  */
 
 const ALGORITHM = 'aes-256-gcm';
@@ -65,9 +73,24 @@ export const hasEncryptionKey = (): boolean => {
 export const generateEncryptionKey = (): string =>
   randomBytes(KEY_LENGTH).toString('base64');
 
-export const encrypt = (plaintext: string): string => {
+/**
+ * What an envelope is bound to.
+ *
+ * `installationKey` for a stored customer key, `SESSION` for a signed-in
+ * session cookie. A session is not stored per row, but passing a distinct
+ * context keeps a session envelope from being accepted as a stored key, or
+ * the other way round.
+ */
+export const installationKey = (installationId: number | string): string =>
+  `installation:${installationId}:openai_api_key`;
+
+export const SESSION = 'session';
+
+export const encrypt = (plaintext: string, context: string): string => {
   const iv = randomBytes(IV_LENGTH);
   const cipher = createCipheriv(ALGORITHM, masterKey(), iv);
+
+  cipher.setAAD(Buffer.from(context, 'utf8'));
 
   const ciphertext = Buffer.concat([
     cipher.update(plaintext, 'utf8'),
@@ -82,7 +105,7 @@ export const encrypt = (plaintext: string): string => {
   ].join('.');
 };
 
-export const decrypt = (envelope: string): string => {
+export const decrypt = (envelope: string, context: string): string => {
   const parts = envelope.split('.');
 
   if (parts.length !== 4 || parts[0] !== VERSION) {
@@ -96,6 +119,7 @@ export const decrypt = (envelope: string): string => {
     Buffer.from(iv, 'base64url'),
   );
 
+  decipher.setAAD(Buffer.from(context, 'utf8'));
   decipher.setAuthTag(Buffer.from(authTag, 'base64url'));
 
   return Buffer.concat([

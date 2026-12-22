@@ -87,11 +87,20 @@ Which key an installation is served, in order:
 
 ### Setting it up
 
-1. Create a Postgres database and apply the schema:
+1. Create a Postgres database and apply the schema over the provider's
+   **direct** (session-mode) connection string, not the pooled one:
    ```sh
-   psql "$DATABASE_URL" -f db/migrations/001_installation_settings.sql
+   psql "$DIRECT_DATABASE_URL" -f db/migrations/001_installation_settings.sql
    ```
-2. Set the variables above on the deployment.
+   Most providers hand out two connection strings, and they are not
+   interchangeable. A pooler in transaction mode refuses or silently mishandles
+   the `CREATE TABLE` and `CREATE INDEX` statements this migration contains, so
+   running it against the pooled string is the step most likely to fail. The
+   pooled string is what the running App wants; the direct one is what
+   migrations want. On Neon the direct host omits `-pooler`; on Supabase the
+   direct string is port 5432 rather than the pooler's 6543.
+2. Set the variables above on the deployment, with `DATABASE_URL` set to the
+   **pooled** string.
 3. In the App's settings on GitHub, add `<APP_BASE_URL>/api/auth/callback` as
    a **Callback URL**, and set the webhook URL to
    `<APP_BASE_URL>/api/github/webhooks`.

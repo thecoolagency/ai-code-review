@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import postgres from 'postgres';
+import { requireThrowawayDatabase } from './guard.mjs';
 
 const L = '../../lib/api';
 const login = (await import(`${L}/auth/login.js`)).default;
@@ -18,6 +19,8 @@ if (!process.env.DATABASE_URL || !process.env.ENCRYPTION_KEY) {
   process.exit(0);
 }
 
+
+requireThrowawayDatabase('ids 100 and 200');
 
 const ADMIN_INSTALL = 100;   // org the user owns
 const MEMBER_INSTALL = 200;  // org the user is only a member of

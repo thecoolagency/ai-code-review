@@ -6,7 +6,7 @@ import {
   stateMatches,
   type Session,
 } from '../src/github-auth';
-import { encrypt } from '../src/crypto';
+import { encrypt, SESSION } from '../src/crypto';
 import { tamperEnvelope } from './tamper';
 
 const KEY = 'K'.repeat(43) + '=';
@@ -193,6 +193,7 @@ describe('session sealing', () => {
     // through the real decrypt path.
     const sealed = encrypt(
       `{"token":"gho_token","login":"octocat","userId":1,"expiresAt":1e999}`,
+      SESSION,
     );
 
     expect(JSON.parse('{"e":1e999}').e).toBe(Infinity);

@@ -1,4 +1,4 @@
-import { decrypt, encrypt } from './crypto.js';
+import { decrypt, encrypt, installationKey } from './crypto.js';
 
 type Sql = import('postgres').Sql;
 
@@ -96,8 +96,17 @@ export const close = async (): Promise<void> => {
   }
 };
 
-const toSettings = (row: Row): InstallationSettings => ({
-  openaiApiKey: row.openai_api_key ? decrypt(row.openai_api_key) : null,
+// The installation id is passed in, not read from the row, so that the key is
+// decrypted under the id it was looked up by. Taking it from the row would
+// authenticate the envelope against whatever id the row itself carries, which
+// is the value an attacker who could move rows about would control.
+const toSettings = (
+  installationId: number,
+  row: Row,
+): InstallationSettings => ({
+  openaiApiKey: row.openai_api_key
+    ? decrypt(row.openai_api_key, installationKey(installationId))
+    : null,
   maxPatchLength: row.max_patch_length,
   ignore: row.ignore_paths,
 });
@@ -121,7 +130,7 @@ export const getSettings = async (
      WHERE installation_id = ${installationId}
   `;
 
-  return rows.length ? toSettings(rows[0]) : null;
+  return rows.length ? toSettings(installationId, rows[0]) : null;
 };
 
 /**
@@ -167,7 +176,7 @@ export const putApiKey = async (
   installationId: number,
   apiKey: string,
 ): Promise<void> => {
-  const encrypted = encrypt(apiKey);
+  const encrypted = encrypt(apiKey, installationKey(installationId));
 
   await (await sql())`
     INSERT INTO installation_settings (installation_id, openai_api_key)

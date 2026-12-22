@@ -198734,6 +198734,14 @@ var external_node_crypto_ = __nccwpck_require__(6005);
  * ENCRYPTION_KEY environment variable, never in the database. GCM is
  * authenticated, so a row tampered with in the database fails to decrypt
  * rather than yielding attacker-chosen plaintext.
+ *
+ * Every envelope is also bound to where it is stored, by passing that as
+ * additional authenticated data. Authentication alone says a ciphertext was
+ * produced under the master key; it does not say it belongs in the row it was
+ * read from. Without this, a key copied from one installation's row into
+ * another's would decrypt cleanly there, and that installation would bill its
+ * reviews to the first customer's account. The context is required rather
+ * than optional so that a new call site cannot silently omit it.
  */
 const ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 12; // 96 bits, the size GCM is specified for
@@ -198776,9 +198784,20 @@ const hasEncryptionKey = () => {
 };
 /** Generate a master key, for operators setting the App up. */
 const generateEncryptionKey = () => randomBytes(KEY_LENGTH).toString('base64');
-const crypto_encrypt = (plaintext) => {
+/**
+ * What an envelope is bound to.
+ *
+ * `installationKey` for a stored customer key, `SESSION` for a signed-in
+ * session cookie. A session is not stored per row, but passing a distinct
+ * context keeps a session envelope from being accepted as a stored key, or
+ * the other way round.
+ */
+const crypto_installationKey = (installationId) => `installation:${installationId}:openai_api_key`;
+const SESSION = 'session';
+const crypto_encrypt = (plaintext, context) => {
     const iv = randomBytes(IV_LENGTH);
     const cipher = createCipheriv(ALGORITHM, masterKey(), iv);
+    cipher.setAAD(Buffer.from(context, 'utf8'));
     const ciphertext = Buffer.concat([
         cipher.update(plaintext, 'utf8'),
         cipher.final(),
@@ -198790,13 +198809,14 @@ const crypto_encrypt = (plaintext) => {
         ciphertext.toString('base64url'),
     ].join('.');
 };
-const decrypt = (envelope) => {
+const decrypt = (envelope, context) => {
     const parts = envelope.split('.');
     if (parts.length !== 4 || parts[0] !== crypto_VERSION) {
         throw new Error('ciphertext is not a recognised envelope');
     }
     const [, iv, authTag, ciphertext] = parts;
     const decipher = (0,external_node_crypto_.createDecipheriv)(ALGORITHM, masterKey(), Buffer.from(iv, 'base64url'));
+    decipher.setAAD(Buffer.from(context, 'utf8'));
     decipher.setAuthTag(Buffer.from(authTag, 'base64url'));
     return Buffer.concat([
         decipher.update(Buffer.from(ciphertext, 'base64url')),
@@ -198888,8 +198908,14 @@ const store_close = () => store_awaiter(void 0, void 0, void 0, function* () {
         yield closing.end({ timeout: 5 });
     }
 });
-const toSettings = (row) => ({
-    openaiApiKey: row.openai_api_key ? decrypt(row.openai_api_key) : null,
+// The installation id is passed in, not read from the row, so that the key is
+// decrypted under the id it was looked up by. Taking it from the row would
+// authenticate the envelope against whatever id the row itself carries, which
+// is the value an attacker who could move rows about would control.
+const toSettings = (installationId, row) => ({
+    openaiApiKey: row.openai_api_key
+        ? decrypt(row.openai_api_key, crypto_installationKey(installationId))
+        : null,
     maxPatchLength: row.max_patch_length,
     ignore: row.ignore_paths,
 });
@@ -198908,7 +198934,7 @@ const getSettings = (installationId) => store_awaiter(void 0, void 0, void 0, fu
       FROM installation_settings
      WHERE installation_id = ${installationId}
   `;
-    return rows.length ? toSettings(rows[0]) : null;
+    return rows.length ? toSettings(installationId, rows[0]) : null;
 });
 /**
  * What the settings page needs: whether a key is set, and the options, with
@@ -198937,7 +198963,7 @@ const getView = (installationId) => store_awaiter(void 0, void 0, void 0, functi
     };
 });
 const putApiKey = (installationId, apiKey) => store_awaiter(void 0, void 0, void 0, function* () {
-    const encrypted = encrypt(apiKey);
+    const encrypted = encrypt(apiKey, installationKey(installationId));
     yield (yield sql()) `
     INSERT INTO installation_settings (installation_id, openai_api_key)
          VALUES (${installationId}, ${encrypted})

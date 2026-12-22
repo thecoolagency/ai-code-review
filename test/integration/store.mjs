@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as store from '../../lib/src/store.js';
 import { generateEncryptionKey } from '../../lib/src/crypto.js';
 import postgres from 'postgres';
+import { requireThrowawayDatabase } from './guard.mjs';
 
 if (!process.env.DATABASE_URL || !process.env.ENCRYPTION_KEY) {
   console.log(
@@ -12,6 +13,8 @@ if (!process.env.DATABASE_URL || !process.env.ENCRYPTION_KEY) {
   process.exit(0);
 }
 
+
+requireThrowawayDatabase('id 4242');
 
 const ID = 4242;
 const KEY = 'sk-live-customer-key-0123456789';
