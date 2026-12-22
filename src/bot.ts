@@ -58,7 +58,17 @@ export const robot = (app: Probot) => {
   };
 
   app.on(
-    ['pull_request.opened', 'pull_request.synchronize'],
+    [
+      'pull_request.opened',
+      // A reopen carries no new commit, so without this nothing would ever
+      // fire for it. ready_for_review matters because a pull request opened
+      // as a draft is rejected by the draft check below, and the only other
+      // event it would get is synchronize — meaning a draft marked ready
+      // went unreviewed unless someone happened to push again.
+      'pull_request.reopened',
+      'pull_request.ready_for_review',
+      'pull_request.synchronize',
+    ],
     async (context) => {
       const repo = context.repo();
       const chat = await loadChat(context);

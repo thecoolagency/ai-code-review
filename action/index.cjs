@@ -198775,7 +198775,17 @@ const robot = (app) => {
             return null;
         }
     });
-    app.on(['pull_request.opened', 'pull_request.synchronize'], (context) => bot_awaiter(void 0, void 0, void 0, function* () {
+    app.on([
+        'pull_request.opened',
+        // A reopen carries no new commit, so without this nothing would ever
+        // fire for it. ready_for_review matters because a pull request opened
+        // as a draft is rejected by the draft check below, and the only other
+        // event it would get is synchronize — meaning a draft marked ready
+        // went unreviewed unless someone happened to push again.
+        'pull_request.reopened',
+        'pull_request.ready_for_review',
+        'pull_request.synchronize',
+    ], (context) => bot_awaiter(void 0, void 0, void 0, function* () {
         var _b;
         const repo = context.repo();
         const chat = yield loadChat(context);
