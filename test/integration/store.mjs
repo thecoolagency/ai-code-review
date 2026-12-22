@@ -1,0 +1,83 @@
+// Exercises src/store.ts against a real Postgres, via the compiled ESM output.
+import assert from 'node:assert/strict';
+import * as store from '../../lib/src/store.js';
+import { generateEncryptionKey } from '../../lib/src/crypto.js';
+import postgres from 'postgres';
+
+if (!process.env.DATABASE_URL || !process.env.ENCRYPTION_KEY) {
+  console.log(
+    'skipped: set DATABASE_URL (a Postgres with db/migrations applied) and\n' +
+    '         ENCRYPTION_KEY (32 random bytes, base64) to run this check.'
+  );
+  process.exit(0);
+}
+
+
+const ID = 4242;
+const KEY = 'sk-live-customer-key-0123456789';
+const raw = postgres(process.env.DATABASE_URL, { max: 1, onnotice: () => {} });
+const ok = [];
+
+assert.equal(store.isConfigured(), true);
+
+// No row yet.
+assert.equal(await store.getSettings(ID), null);
+assert.deepEqual(await store.getView(ID), { hasKey: false, maxPatchLength: null, ignore: null });
+ok.push('absent installation reads as unconfigured');
+
+// Store a key, then read it back decrypted.
+await store.putApiKey(ID, KEY);
+assert.equal((await store.getSettings(ID)).openaiApiKey, KEY);
+ok.push('key round-trips through the database');
+
+// What actually landed on disk must not be the key.
+const [row] = await raw`SELECT openai_api_key FROM installation_settings WHERE installation_id = ${ID}`;
+assert.ok(!row.openai_api_key.includes('customer-key'), 'plaintext key found in the column!');
+assert.match(row.openai_api_key, /^v1\./);
+ok.push(`column holds an envelope, not plaintext (${row.openai_api_key.slice(0, 11)}...)`);
+
+// getView must not decrypt.
+assert.deepEqual(await store.getView(ID), { hasKey: true, maxPatchLength: null, ignore: null });
+ok.push('getView reports presence without decrypting');
+
+// Options upsert must not clobber the key (separate INSERT ... ON CONFLICT).
+await store.putOptions(ID, { maxPatchLength: 10000, ignore: 'package-lock.json\naction/index.cjs' });
+const withOptions = await store.getSettings(ID);
+assert.equal(withOptions.openaiApiKey, KEY, 'saving options wiped the key');
+assert.equal(withOptions.maxPatchLength, 10000);
+assert.equal(withOptions.ignore, 'package-lock.json\naction/index.cjs');
+ok.push('saving options preserves the stored key');
+
+// Replacing the key keeps the options.
+await store.putApiKey(ID, 'sk-rotated-key-9876543210abcdef');
+const rotated = await store.getSettings(ID);
+assert.equal(rotated.openaiApiKey, 'sk-rotated-key-9876543210abcdef');
+assert.equal(rotated.maxPatchLength, 10000, 'rotating the key wiped the options');
+ok.push('rotating the key preserves options');
+
+// Removing the key leaves the row and its options.
+await store.deleteApiKey(ID);
+const removed = await store.getSettings(ID);
+assert.equal(removed.openaiApiKey, null);
+assert.equal(removed.maxPatchLength, 10000);
+ok.push('removing the key keeps the row and options');
+
+// A row encrypted under a different master key must fail loudly, not silently.
+await store.putApiKey(ID, KEY);
+const realKey = process.env.ENCRYPTION_KEY;
+process.env.ENCRYPTION_KEY = generateEncryptionKey();
+await assert.rejects(() => store.getSettings(ID), 'rotated master key did not raise');
+process.env.ENCRYPTION_KEY = realKey;
+ok.push('a row under a stale master key raises rather than reviewing silently');
+
+// Uninstall purges the row entirely.
+await store.forgetInstallation(ID);
+assert.equal(await store.getSettings(ID), null);
+const [{ count }] = await raw`SELECT count(*)::int FROM installation_settings WHERE installation_id = ${ID}`;
+assert.equal(count, 0, 'row survived uninstall');
+ok.push('uninstall deletes the row');
+
+await raw.end();
+await store.close();
+console.log(ok.map((line) => `  PASS  ${line}`).join('\n'));
+console.log(`\n${ok.length} checks passed against real Postgres`);

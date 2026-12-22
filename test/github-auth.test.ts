@@ -1,0 +1,254 @@
+import {
+  administrableInstallations,
+  mayConfigure,
+  openSession,
+  sealSession,
+  stateMatches,
+  type Session,
+} from '../src/github-auth';
+
+const KEY = 'K'.repeat(43) + '=';
+
+const session: Session = {
+  token: 'gho_token',
+  login: 'octocat',
+  userId: 1,
+  expiresAt: Date.now() + 60_000,
+};
+
+type Route = { body: unknown; status?: number };
+
+/**
+ * Stand in for GitHub. Routes are matched by path suffix so the tests read
+ * as the endpoints they exercise.
+ */
+const mockGitHub = (routes: Record<string, Route>) => {
+  const fetchMock = jest.fn(async (url: string | URL) => {
+    const href = typeof url === 'string' ? url : url.toString();
+    const match = Object.keys(routes).find((path) => href.includes(path));
+
+    if (!match) {
+      return { ok: false, status: 404, json: async () => ({}) };
+    }
+
+    const route = routes[match];
+    const status = route.status ?? 200;
+
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => route.body,
+    };
+  });
+
+  global.fetch = fetchMock as unknown as typeof fetch;
+  return fetchMock;
+};
+
+const installationsResponse = (
+  installations: {
+    id: number;
+    target_type: string;
+    account: { login: string; id: number } | null;
+  }[],
+) => ({ body: { installations } });
+
+describe('session sealing', () => {
+  beforeEach(() => {
+    process.env.ENCRYPTION_KEY = KEY;
+  });
+
+  test('round-trips a session', () => {
+    expect(openSession(sealSession(session))).toEqual(session);
+  });
+
+  test('rejects a missing cookie', () => {
+    expect(openSession(undefined)).toBeNull();
+  });
+
+  test('rejects a tampered cookie', () => {
+    const sealed = sealSession(session);
+    const tampered = sealed.slice(0, -1) + (sealed.endsWith('A') ? 'B' : 'A');
+
+    expect(openSession(tampered)).toBeNull();
+  });
+
+  test('rejects an expired session', () => {
+    const expired = sealSession({ ...session, expiresAt: Date.now() - 1 });
+
+    expect(openSession(expired)).toBeNull();
+  });
+
+  test('rejects a session sealed under a different master key', () => {
+    const sealed = sealSession(session);
+    process.env.ENCRYPTION_KEY = 'Z'.repeat(43) + '=';
+
+    expect(openSession(sealed)).toBeNull();
+  });
+});
+
+describe('stateMatches', () => {
+  test('accepts an exact match', () => {
+    expect(stateMatches('abc', 'abc')).toBe(true);
+  });
+
+  test('rejects a mismatch, and a missing value on either side', () => {
+    expect(stateMatches('abc', 'abd')).toBe(false);
+    expect(stateMatches(undefined, 'abc')).toBe(false);
+    expect(stateMatches('abc', undefined)).toBe(false);
+    expect(stateMatches(undefined, undefined)).toBe(false);
+  });
+});
+
+describe('administrableInstallations', () => {
+  beforeEach(() => {
+    process.env.ENCRYPTION_KEY = KEY;
+  });
+
+  test('includes the signed-in user’s own installation', async () => {
+    mockGitHub({
+      '/user/installations': installationsResponse([
+        { id: 10, target_type: 'User', account: { login: 'octocat', id: 1 } },
+      ]),
+    });
+
+    await expect(administrableInstallations(session)).resolves.toEqual([
+      { id: 10, account: 'octocat', targetType: 'User' },
+    ]);
+  });
+
+  test('excludes a personal installation owned by someone else', async () => {
+    // `GET /user/installations` can list an installation the user can see but
+    // does not own; configuring it must not be possible.
+    mockGitHub({
+      '/user/installations': installationsResponse([
+        { id: 11, target_type: 'User', account: { login: 'someone', id: 999 } },
+      ]),
+    });
+
+    await expect(administrableInstallations(session)).resolves.toEqual([]);
+  });
+
+  test('excludes a personal installation whose login was reused', async () => {
+    // Same login, different account id: ids are what is compared.
+    mockGitHub({
+      '/user/installations': installationsResponse([
+        { id: 12, target_type: 'User', account: { login: 'octocat', id: 42 } },
+      ]),
+    });
+
+    await expect(administrableInstallations(session)).resolves.toEqual([]);
+  });
+
+  test('includes an organization installation when the user is an active admin', async () => {
+    mockGitHub({
+      '/user/installations': installationsResponse([
+        {
+          id: 20,
+          target_type: 'Organization',
+          account: { login: 'acme', id: 7 },
+        },
+      ]),
+      '/orgs/acme/memberships/octocat': {
+        body: { role: 'admin', state: 'active' },
+      },
+    });
+
+    await expect(administrableInstallations(session)).resolves.toEqual([
+      { id: 20, account: 'acme', targetType: 'Organization' },
+    ]);
+  });
+
+  test('excludes an organization installation when the user is only a member', async () => {
+    mockGitHub({
+      '/user/installations': installationsResponse([
+        {
+          id: 21,
+          target_type: 'Organization',
+          account: { login: 'acme', id: 7 },
+        },
+      ]),
+      '/orgs/acme/memberships/octocat': {
+        body: { role: 'member', state: 'active' },
+      },
+    });
+
+    await expect(administrableInstallations(session)).resolves.toEqual([]);
+  });
+
+  test('excludes an organization installation when membership is pending', async () => {
+    mockGitHub({
+      '/user/installations': installationsResponse([
+        {
+          id: 22,
+          target_type: 'Organization',
+          account: { login: 'acme', id: 7 },
+        },
+      ]),
+      '/orgs/acme/memberships/octocat': {
+        body: { role: 'admin', state: 'pending' },
+      },
+    });
+
+    await expect(administrableInstallations(session)).resolves.toEqual([]);
+  });
+
+  test('excludes an organization installation when membership is unreadable', async () => {
+    mockGitHub({
+      '/user/installations': installationsResponse([
+        {
+          id: 23,
+          target_type: 'Organization',
+          account: { login: 'acme', id: 7 },
+        },
+      ]),
+      '/orgs/acme/memberships/octocat': { body: {}, status: 403 },
+    });
+
+    await expect(administrableInstallations(session)).resolves.toEqual([]);
+  });
+
+  test('skips an installation with no account', async () => {
+    mockGitHub({
+      '/user/installations': installationsResponse([
+        { id: 24, target_type: 'User', account: null },
+      ]),
+    });
+
+    await expect(administrableInstallations(session)).resolves.toEqual([]);
+  });
+
+  test('throws when GitHub cannot be reached, rather than reporting none', async () => {
+    // Reporting an empty list on failure would read as "you administer
+    // nothing" instead of "we could not check".
+    mockGitHub({ '/user/installations': { body: {}, status: 500 } });
+
+    await expect(administrableInstallations(session)).rejects.toThrow();
+  });
+});
+
+describe('mayConfigure', () => {
+  beforeEach(() => {
+    process.env.ENCRYPTION_KEY = KEY;
+  });
+
+  test('allows an installation the user administers', async () => {
+    mockGitHub({
+      '/user/installations': installationsResponse([
+        { id: 30, target_type: 'User', account: { login: 'octocat', id: 1 } },
+      ]),
+    });
+
+    await expect(mayConfigure(session, 30)).resolves.toBe(true);
+  });
+
+  test('refuses an installation the user does not administer', async () => {
+    mockGitHub({
+      '/user/installations': installationsResponse([
+        { id: 30, target_type: 'User', account: { login: 'octocat', id: 1 } },
+      ]),
+    });
+
+    await expect(mayConfigure(session, 31)).resolves.toBe(false);
+  });
+});

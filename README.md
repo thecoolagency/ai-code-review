@@ -12,12 +12,19 @@ Install: [apps/codereview-ai-tca](https://github.com/apps/codereview-ai-tca)
 
 ### Configuration
 
-1. Go to the repo homepage which you want to integrate this bot with
-2. Click `Settings`
-3. Click `Actions` under `Secrets and variables`
-4. Change to the `Variables` tab and create a new variable `OPENAI_API_KEY`
-   with the value of your OpenAI API key (for the GitHub Action integration,
-   set it in `Secrets` instead)
+Each installation brings its own OpenAI API key. After installing, open the
+App's settings page (`/api/settings` on the deployment, linked from the
+comment the bot leaves when no key is set), sign in with GitHub, and paste
+your key. You can also set a maximum diff size and a list of paths to skip
+there.
+
+The key is encrypted before it is stored, is never displayed again, and is
+deleted when the App is uninstalled. Organization installations are
+configurable by organization owners only.
+
+If you use the **GitHub Action** rather than the App, set `OPENAI_API_KEY` as
+an Actions secret and pass it through `env` in the workflow instead; the
+Action has no settings page.
 
 ### Start using
 
@@ -26,12 +33,14 @@ files.
 
 ## Environment variables
 
-All of these are optional and can be set as environment variables (or as
-`env` entries when running the GitHub Action):
+### Review behaviour
+
+All optional. For the App these are deployment-wide defaults; an
+installation's own settings take precedence over `MAX_PATCH_LENGTH` and
+`IGNORE`.
 
 | Variable | Description | Default |
 | --- | --- | --- |
-| `OPENAI_API_KEY` | OpenAI API key. If unset, the bot reads the `OPENAI_API_KEY` Actions variable of the target repo. | — |
 | `OPENAI_API_ENDPOINT` | OpenAI-compatible API base URL. Any provider implementing `/chat/completions` works. | `https://api.openai.com/v1` |
 | `MODEL` | Model used for reviews. Any model the endpoint serves; set it to whatever is current for you, e.g. `gpt-5.6-luna` to cut cost. | `gpt-5.6-terra` |
 | `PROMPT` | Custom review prompt prepended to each patch. | A brief code-review instruction |
@@ -40,10 +49,52 @@ All of these are optional and can be set as environment variables (or as
 | `top_p` | Nucleus sampling parameter (`0` is allowed). | `1` |
 | `max_tokens` | Maximum tokens in the model response. | Model default |
 | `MAX_PATCH_LENGTH` | Skip files whose patch exceeds this many characters. | Unlimited |
-| `IGNORE` | Newline-separated list of file paths to skip. | — |
+| `IGNORE` | Newline-separated list of file paths to skip. Matched exactly, not as globs. | — |
 | `TARGET_LABEL` | If set, only review pull requests carrying this label. | — |
 | `OPENAI_TIMEOUT_MS` | Per-request timeout. Files are reviewed sequentially, so a hung request stalls the whole run. | `120000` |
 | `OPENAI_MAX_RETRIES` | Retries for failed API requests. | `2` |
+
+### Hosting the App
+
+| Variable | Description |
+| --- | --- |
+| `APP_ID`, `PRIVATE_KEY`, `WEBHOOK_SECRET` | The GitHub App's own credentials, read by Probot. |
+| `DATABASE_URL` | Postgres holding per-installation settings. Setting this puts the deployment in multi-tenant mode. Use the provider's **pooled** connection string. |
+| `ENCRYPTION_KEY` | 32 random bytes, base64. Encrypts stored API keys and the session cookie. Generate with `npm run generate-key`. |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | The App's OAuth credentials, for signing in to the settings page. |
+| `APP_BASE_URL` | The deployment's public origin, e.g. `https://example.vercel.app`. Used to build the OAuth redirect and to link to the settings page from comments. Inferred from `VERCEL_URL` when unset. |
+| `OPENAI_API_KEY` | A single shared key. **See the warning below.** |
+| `ALLOW_SHARED_KEY` | Set to `true` to permit `OPENAI_API_KEY` even when `DATABASE_URL` is set. |
+| `GITHUB_API_URL`, `GITHUB_SERVER_URL` | Point the App at a GitHub Enterprise Server instance. |
+
+> **Do not set `OPENAI_API_KEY` on a multi-tenant deployment.** It would bill
+> every installation's reviews to one account. When `DATABASE_URL` is set the
+> shared key is refused unless `ALLOW_SHARED_KEY=true`, so the safe
+> configuration is simply to leave it unset. Single-tenant deployments and the
+> GitHub Action have no `DATABASE_URL` and use it normally.
+
+Which key an installation is served, in order:
+
+1. the key stored for that installation, if any;
+2. `OPENAI_API_KEY`, if no store is configured or `ALLOW_SHARED_KEY=true`;
+3. otherwise nothing — the bot comments once with a link to the settings page.
+
+### Setting it up
+
+1. Create a Postgres database and apply the schema:
+   ```sh
+   psql "$DATABASE_URL" -f db/migrations/001_installation_settings.sql
+   ```
+2. Set the variables above on the deployment.
+3. In the App's settings on GitHub, add `<APP_BASE_URL>/api/auth/callback` as
+   a **Callback URL**, and set the webhook URL to
+   `<APP_BASE_URL>/api/github/webhooks`.
+4. Give the App these repository permissions: **Pull requests: Read & write**,
+   **Contents: Read-only**, **Metadata: Read-only**, and subscribe it to the
+   **Pull request** event so reviews fire. The `installation` event needs no
+   subscription — GitHub
+   [delivers it to every App and it cannot be subscribed to manually](https://docs.github.com/en/webhooks/webhook-events-and-payloads#installation)
+   — so stored keys are deleted on uninstall without further configuration.
 
 ## How comments are placed
 
@@ -56,10 +107,21 @@ pull request comment prefixed with the filename instead of being dropped.
 ## Development
 
 ```sh
-npm install       # install dependencies
-npm run typecheck # tsc --noEmit
-npm test          # run the jest test suite
-npm run build     # build the Vercel bundle and the GitHub Action bundle
+npm install          # install dependencies
+npm run typecheck    # tsc --noEmit
+npm test             # run the jest test suite
+npm run build        # build the Vercel bundle and the GitHub Action bundle
+npm run generate-key # print a value for ENCRYPTION_KEY
+```
+
+`npm run test:integration` additionally exercises the settings store and the
+settings routes against a real Postgres and a stubbed GitHub. It needs
+`DATABASE_URL` (pointing at a database with `db/migrations` applied) and
+`ENCRYPTION_KEY`, and skips with a message when they are unset:
+
+```sh
+DATABASE_URL=postgres://… ENCRYPTION_KEY=$(npm run --silent generate-key) \
+  npm run test:integration
 ```
 
 The GitHub Action runs the committed bundle at `action/index.cjs`, so

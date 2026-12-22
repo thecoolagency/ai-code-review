@@ -185751,7 +185751,7 @@ function wrappy (fn, cb) {
 
 /***/ }),
 
-/***/ 4130:
+/***/ 92985:
 /***/ ((__unused_webpack_module, __webpack_exports__, __nccwpck_require__) => {
 
 "use strict";
@@ -198723,6 +198723,243 @@ const reviewAnchorLine = (patch) => {
     return lastAdded !== null && lastAdded !== void 0 ? lastAdded : lastContext;
 };
 
+// EXTERNAL MODULE: external "node:crypto"
+var external_node_crypto_ = __nccwpck_require__(6005);
+;// CONCATENATED MODULE: ./src/crypto.ts
+
+/**
+ * Envelope encryption for customer API keys.
+ *
+ * Keys are encrypted with AES-256-GCM under a master key held in the
+ * ENCRYPTION_KEY environment variable, never in the database. GCM is
+ * authenticated, so a row tampered with in the database fails to decrypt
+ * rather than yielding attacker-chosen plaintext.
+ */
+const ALGORITHM = 'aes-256-gcm';
+const IV_LENGTH = 12; // 96 bits, the size GCM is specified for
+const KEY_LENGTH = 32; // 256 bits
+const crypto_VERSION = 'v1';
+class EncryptionKeyError extends Error {
+}
+/**
+ * The master key, decoded from base64.
+ *
+ * Read on each call rather than at module load so that a process can start
+ * (and serve the webhook with an env-var key) even when no master key is
+ * configured; only the paths that actually touch stored keys fail.
+ */
+const masterKey = () => {
+    const configured = process.env.ENCRYPTION_KEY;
+    if (!configured) {
+        throw new EncryptionKeyError('ENCRYPTION_KEY is not set');
+    }
+    let decoded;
+    try {
+        decoded = Buffer.from(configured, 'base64');
+    }
+    catch (_a) {
+        throw new EncryptionKeyError('ENCRYPTION_KEY is not valid base64');
+    }
+    if (decoded.length !== KEY_LENGTH) {
+        throw new EncryptionKeyError(`ENCRYPTION_KEY must decode to ${KEY_LENGTH} bytes, got ${decoded.length}`);
+    }
+    return decoded;
+};
+const hasEncryptionKey = () => {
+    try {
+        masterKey();
+        return true;
+    }
+    catch (_a) {
+        return false;
+    }
+};
+/** Generate a master key, for operators setting the App up. */
+const generateEncryptionKey = () => randomBytes(KEY_LENGTH).toString('base64');
+const crypto_encrypt = (plaintext) => {
+    const iv = randomBytes(IV_LENGTH);
+    const cipher = createCipheriv(ALGORITHM, masterKey(), iv);
+    const ciphertext = Buffer.concat([
+        cipher.update(plaintext, 'utf8'),
+        cipher.final(),
+    ]);
+    return [
+        crypto_VERSION,
+        iv.toString('base64url'),
+        cipher.getAuthTag().toString('base64url'),
+        ciphertext.toString('base64url'),
+    ].join('.');
+};
+const decrypt = (envelope) => {
+    const parts = envelope.split('.');
+    if (parts.length !== 4 || parts[0] !== crypto_VERSION) {
+        throw new Error('ciphertext is not a recognised envelope');
+    }
+    const [, iv, authTag, ciphertext] = parts;
+    const decipher = (0,external_node_crypto_.createDecipheriv)(ALGORITHM, masterKey(), Buffer.from(iv, 'base64url'));
+    decipher.setAuthTag(Buffer.from(authTag, 'base64url'));
+    return Buffer.concat([
+        decipher.update(Buffer.from(ciphertext, 'base64url')),
+        decipher.final(),
+    ]).toString('utf8');
+};
+/**
+ * Constant-time string comparison, for signed cookies and state parameters.
+ *
+ * timingSafeEqual throws on length mismatch, which would itself leak length,
+ * so unequal lengths are compared against a same-length buffer first.
+ */
+const safeEqual = (a, b) => {
+    const left = Buffer.from(a, 'utf8');
+    const right = Buffer.from(b, 'utf8');
+    if (left.length !== right.length) {
+        timingSafeEqual(left, left);
+        return false;
+    }
+    return timingSafeEqual(left, right);
+};
+
+;// CONCATENATED MODULE: ./src/store.ts
+var store_awaiter = (undefined && undefined.__awaiter) || function (thisArg, _arguments, P, generator) {
+    function adopt(value) { return value instanceof P ? value : new P(function (resolve) { resolve(value); }); }
+    return new (P || (P = Promise))(function (resolve, reject) {
+        function fulfilled(value) { try { step(generator.next(value)); } catch (e) { reject(e); } }
+        function rejected(value) { try { step(generator["throw"](value)); } catch (e) { reject(e); } }
+        function step(result) { result.done ? resolve(result.value) : adopt(result.value).then(fulfilled, rejected); }
+        step((generator = generator.apply(thisArg, _arguments || [])).next());
+    });
+};
+
+let client = null;
+const isConfigured = () => Boolean(process.env.DATABASE_URL);
+/**
+ * The driver is imported on first use, not at module load.
+ *
+ * src/bot.ts is also bundled into the GitHub Action, which has no database
+ * and must not pay to initialise one. Loading lazily also keeps the driver
+ * (ESM-only) out of the way of the CommonJS test transform.
+ */
+const sql = () => store_awaiter(void 0, void 0, void 0, function* () {
+    const url = process.env.DATABASE_URL;
+    if (!url) {
+        throw new Error('DATABASE_URL is not set');
+    }
+    if (!client) {
+        const { default: postgres } = yield __nccwpck_require__.e(/* import() */ 552).then(__nccwpck_require__.bind(__nccwpck_require__, 72552));
+        client = postgres(url, {
+            // One connection per function instance. Point DATABASE_URL at the
+            // provider's pooled endpoint (pgbouncer) rather than raising this:
+            // serverless scales by instance count, so a per-instance pool just
+            // multiplies the connections the database has to hold open.
+            max: 1,
+            idle_timeout: 20,
+            connect_timeout: 10,
+            // Prepared statements are not supported through most poolers in
+            // transaction mode.
+            prepare: false,
+            onnotice: () => { },
+        });
+    }
+    return client;
+});
+/** Close the pool. For tests and graceful shutdown. */
+const store_close = () => store_awaiter(void 0, void 0, void 0, function* () {
+    if (client) {
+        const closing = client;
+        client = null;
+        yield closing.end({ timeout: 5 });
+    }
+});
+const toSettings = (row) => ({
+    openaiApiKey: row.openai_api_key ? decrypt(row.openai_api_key) : null,
+    maxPatchLength: row.max_patch_length,
+    ignore: row.ignore_paths,
+});
+/**
+ * Settings for one installation, or null when the store is not configured or
+ * holds no row. Decryption failures are not swallowed: a row that will not
+ * decrypt means the master key changed, and silently reviewing nothing would
+ * hide that.
+ */
+const getSettings = (installationId) => store_awaiter(void 0, void 0, void 0, function* () {
+    if (!isConfigured()) {
+        return null;
+    }
+    const rows = yield (yield sql()) `
+    SELECT openai_api_key, max_patch_length, ignore_paths
+      FROM installation_settings
+     WHERE installation_id = ${installationId}
+  `;
+    return rows.length ? toSettings(rows[0]) : null;
+});
+/**
+ * What the settings page needs: whether a key is set, and the options, with
+ * no decryption. Rendering the page must not depend on the master key still
+ * matching every stored row, or one bad row would take the page down.
+ */
+const getView = (installationId) => store_awaiter(void 0, void 0, void 0, function* () {
+    const absent = { hasKey: false, maxPatchLength: null, ignore: null };
+    if (!isConfigured()) {
+        return absent;
+    }
+    const rows = yield (yield sql()) `
+    SELECT openai_api_key IS NOT NULL AS has_key,
+           max_patch_length,
+           ignore_paths
+      FROM installation_settings
+     WHERE installation_id = ${installationId}
+  `;
+    if (!rows.length) {
+        return absent;
+    }
+    return {
+        hasKey: rows[0].has_key,
+        maxPatchLength: rows[0].max_patch_length,
+        ignore: rows[0].ignore_paths,
+    };
+});
+const putApiKey = (installationId, apiKey) => store_awaiter(void 0, void 0, void 0, function* () {
+    const encrypted = encrypt(apiKey);
+    yield (yield sql()) `
+    INSERT INTO installation_settings (installation_id, openai_api_key)
+         VALUES (${installationId}, ${encrypted})
+    ON CONFLICT (installation_id)
+      DO UPDATE SET openai_api_key = ${encrypted},
+                    updated_at = now()
+  `;
+});
+const deleteApiKey = (installationId) => store_awaiter(void 0, void 0, void 0, function* () {
+    yield (yield sql()) `
+    UPDATE installation_settings
+       SET openai_api_key = NULL,
+           updated_at = now()
+     WHERE installation_id = ${installationId}
+  `;
+});
+const putOptions = (installationId, options) => store_awaiter(void 0, void 0, void 0, function* () {
+    yield (yield sql()) `
+    INSERT INTO installation_settings
+                (installation_id, max_patch_length, ignore_paths)
+         VALUES (${installationId}, ${options.maxPatchLength}, ${options.ignore})
+    ON CONFLICT (installation_id)
+      DO UPDATE SET max_patch_length = ${options.maxPatchLength},
+                    ignore_paths = ${options.ignore},
+                    updated_at = now()
+  `;
+});
+/**
+ * Forget an installation entirely. Called when the App is uninstalled, so a
+ * customer who removes it stops having their key stored here.
+ */
+const forgetInstallation = (installationId) => store_awaiter(void 0, void 0, void 0, function* () {
+    if (!isConfigured()) {
+        return;
+    }
+    yield (yield sql()) `
+    DELETE FROM installation_settings WHERE installation_id = ${installationId}
+  `;
+});
+
 ;// CONCATENATED MODULE: ./src/bot.ts
 var bot_awaiter = (undefined && undefined.__awaiter) || function (thisArg, _arguments, P, generator) {
     function adopt(value) { return value instanceof P ? value : new P(function (resolve) { resolve(value); }); }
@@ -198735,10 +198972,33 @@ var bot_awaiter = (undefined && undefined.__awaiter) || function (thisArg, _argu
 };
 
 
-const OPENAI_API_KEY = 'OPENAI_API_KEY';
-const MAX_PATCH_LENGTH = process.env.MAX_PATCH_LENGTH
-    ? +process.env.MAX_PATCH_LENGTH
-    : Infinity;
+
+const APP_PAGE = 'https://github.com/apps/codereview-ai-tca';
+/**
+ * Where a customer sets their own key. Falls back to the App's GitHub page
+ * when the deployment has not been told its own URL, which is better than
+ * linking nowhere.
+ */
+const settingsUrl = () => {
+    const base = process.env.APP_BASE_URL;
+    return base ? `${base.replace(/\/$/, '')}/api/settings` : APP_PAGE;
+};
+const envMaxPatchLength = () => process.env.MAX_PATCH_LENGTH ? +process.env.MAX_PATCH_LENGTH : Infinity;
+const envIgnoreList = () => (process.env.IGNORE || process.env.ignore || '')
+    .split('\n')
+    .filter((v) => v !== '');
+/**
+ * Whether the deployment-wide OPENAI_API_KEY may be used to serve an
+ * installation.
+ *
+ * On a multi-tenant deployment it must not be: it would silently bill the
+ * operator for every customer's reviews and make the per-installation key
+ * unreachable. Having a settings store configured is taken as the signal that
+ * the deployment is multi-tenant, so the shared key is refused there unless
+ * an operator opts in explicitly. Single-tenant deployments and the GitHub
+ * Action have no store and are unaffected.
+ */
+const sharedKeyAllowed = () => !isConfigured() || process.env.ALLOW_SHARED_KEY === 'true';
 const postFallbackComment = (context, filename, body) => {
     const repo = context.repo();
     return context.octokit.issues.createComment({
@@ -198749,32 +199009,80 @@ const postFallbackComment = (context, filename, body) => {
     });
 };
 const robot = (app) => {
-    const loadChat = (context) => bot_awaiter(void 0, void 0, void 0, function* () {
-        if (process.env.OPENAI_API_KEY) {
-            return new chat_Chat(process.env.OPENAI_API_KEY);
+    /**
+     * Resolve the key and options for the installation this event belongs to.
+     *
+     * Order matters: the installation's own key wins, so a customer who sets
+     * one is never served by somebody else's.
+     */
+    const loadConfig = (context) => bot_awaiter(void 0, void 0, void 0, function* () {
+        var _a, _b, _c;
+        const installationId = (_a = context.payload.installation) === null || _a === void 0 ? void 0 : _a.id;
+        let stored = null;
+        if (isConfigured() && installationId) {
+            try {
+                stored = yield getSettings(installationId);
+            }
+            catch (e) {
+                // A store that is configured but unreachable is an operator problem,
+                // not the customer's. Say so in the log and fall through rather than
+                // telling them to set a key they have already set.
+                console.error(`reading settings for installation ${installationId} failed`, e);
+                return null;
+            }
+        }
+        const apiKey = (_b = stored === null || stored === void 0 ? void 0 : stored.openaiApiKey) !== null && _b !== void 0 ? _b : (sharedKeyAllowed() ? process.env.OPENAI_API_KEY : undefined);
+        if (!apiKey) {
+            yield reportMissingKey(context);
+            return null;
+        }
+        return {
+            chat: new chat_Chat(apiKey),
+            maxPatchLength: (_c = stored === null || stored === void 0 ? void 0 : stored.maxPatchLength) !== null && _c !== void 0 ? _c : envMaxPatchLength(),
+            ignoreList: (stored === null || stored === void 0 ? void 0 : stored.ignore)
+                ? stored.ignore.split('\n').filter((v) => v !== '')
+                : envIgnoreList(),
+        };
+    });
+    /**
+     * Tell the customer how to set a key — once per pull request, not on every
+     * push. `synchronize` fires on each commit, and repeating this comment
+     * there would bury the pull request in identical notices.
+     */
+    const reportMissingKey = (context) => bot_awaiter(void 0, void 0, void 0, function* () {
+        if (context.payload.action === 'synchronize') {
+            console.log('no API key configured; staying quiet on synchronize');
+            return;
         }
         const repo = context.repo();
         try {
-            const { data } = (yield context.octokit.request('GET /repos/{owner}/{repo}/actions/variables/{name}', {
-                owner: repo.owner,
-                repo: repo.repo,
-                name: OPENAI_API_KEY,
-            }));
-            if (!(data === null || data === void 0 ? void 0 : data.value)) {
-                return null;
-            }
-            return new chat_Chat(data.value);
-        }
-        catch (_a) {
             yield context.octokit.issues.createComment({
                 repo: repo.repo,
                 owner: repo.owner,
                 issue_number: context.pullRequest().pull_number,
-                body: `Seems you are using me but didn't set OPENAI_API_KEY in Variables/Secrets for this repo. You could follow the [readme](https://github.com/thecoolagency/ChatGPT-CodeReview) for more information.`,
+                body: `No OpenAI API key is set for this installation, so there is nothing to review with.\n\nAn organization owner can add one on the [settings page](${settingsUrl()}). The key is encrypted before it is stored, is never displayed again, and is deleted if the App is uninstalled.`,
             });
-            return null;
+        }
+        catch (e) {
+            console.error('could not post the missing-key comment', e);
         }
     });
+    // Forget a customer's key when they uninstall. Keeping credentials for an
+    // installation that no longer exists would be indefensible, and the
+    // privacy policy promises otherwise.
+    app.on('installation.deleted', (context) => bot_awaiter(void 0, void 0, void 0, function* () {
+        const installationId = context.payload.installation.id;
+        if (!isConfigured()) {
+            return;
+        }
+        try {
+            yield forgetInstallation(installationId);
+            console.info(`forgot settings for installation ${installationId}`);
+        }
+        catch (e) {
+            console.error(`could not forget settings for installation ${installationId}`, e);
+        }
+    }));
     app.on([
         'pull_request.opened',
         // A reopen carries no new commit, so without this nothing would ever
@@ -198786,14 +199094,11 @@ const robot = (app) => {
         'pull_request.ready_for_review',
         'pull_request.synchronize',
     ], (context) => bot_awaiter(void 0, void 0, void 0, function* () {
-        var _b;
+        var _d;
         const repo = context.repo();
-        const chat = yield loadChat(context);
-        if (!chat) {
-            console.log('Chat initialized failed');
-            return 'no chat';
-        }
         const pull_request = context.payload.pull_request;
+        // Check the payload before spending a database round trip or a comment
+        // on a pull request that is not eligible for review at all.
         if (pull_request.state === 'closed' ||
             pull_request.locked ||
             pull_request.draft) {
@@ -198802,11 +199107,17 @@ const robot = (app) => {
         }
         const target_label = process.env.TARGET_LABEL;
         if (target_label &&
-            (!((_b = pull_request.labels) === null || _b === void 0 ? void 0 : _b.length) ||
+            (!((_d = pull_request.labels) === null || _d === void 0 ? void 0 : _d.length) ||
                 pull_request.labels.every((label) => label.name !== target_label))) {
             console.log('no target label attached');
             return 'no target label attached';
         }
+        const config = yield loadConfig(context);
+        if (!config) {
+            console.log('Chat initialized failed');
+            return 'no chat';
+        }
+        const { chat, maxPatchLength, ignoreList } = config;
         const data = yield context.octokit.repos.compareCommits({
             owner: repo.owner,
             repo: repo.repo,
@@ -198824,9 +199135,6 @@ const robot = (app) => {
             const filesNames = (files === null || files === void 0 ? void 0 : files.map((file) => file.filename)) || [];
             changedFiles = changedFiles === null || changedFiles === void 0 ? void 0 : changedFiles.filter((file) => filesNames.includes(file.filename));
         }
-        const ignoreList = (process.env.IGNORE || process.env.ignore || '')
-            .split('\n')
-            .filter((v) => v !== '');
         changedFiles = changedFiles === null || changedFiles === void 0 ? void 0 : changedFiles.filter((file) => !ignoreList.includes(file.filename));
         if (!(changedFiles === null || changedFiles === void 0 ? void 0 : changedFiles.length)) {
             console.log('no change found');
@@ -198839,7 +199147,7 @@ const robot = (app) => {
             if (file.status !== 'modified' && file.status !== 'added') {
                 continue;
             }
-            if (!patch || patch.length > MAX_PATCH_LENGTH) {
+            if (!patch || patch.length > maxPatchLength) {
                 console.log(`${file.filename} skipped because its diff is too large`);
                 continue;
             }
@@ -206800,6 +207108,9 @@ module.exports = JSON.parse('[[[0,44],"disallowed_STD3_valid"],[[45,46],"valid"]
 /******/ 		return module.exports;
 /******/ 	}
 /******/ 	
+/******/ 	// expose the modules object (__webpack_modules__)
+/******/ 	__nccwpck_require__.m = __webpack_modules__;
+/******/ 	
 /************************************************************************/
 /******/ 	/* webpack/runtime/define property getters */
 /******/ 	(() => {
@@ -206810,6 +207121,28 @@ module.exports = JSON.parse('[[[0,44],"disallowed_STD3_valid"],[[45,46],"valid"]
 /******/ 					Object.defineProperty(exports, key, { enumerable: true, get: definition[key] });
 /******/ 				}
 /******/ 			}
+/******/ 		};
+/******/ 	})();
+/******/ 	
+/******/ 	/* webpack/runtime/ensure chunk */
+/******/ 	(() => {
+/******/ 		__nccwpck_require__.f = {};
+/******/ 		// This file contains only the entry chunk.
+/******/ 		// The chunk loading function for additional chunks
+/******/ 		__nccwpck_require__.e = (chunkId) => {
+/******/ 			return Promise.all(Object.keys(__nccwpck_require__.f).reduce((promises, key) => {
+/******/ 				__nccwpck_require__.f[key](chunkId, promises);
+/******/ 				return promises;
+/******/ 			}, []));
+/******/ 		};
+/******/ 	})();
+/******/ 	
+/******/ 	/* webpack/runtime/get javascript chunk filename */
+/******/ 	(() => {
+/******/ 		// This function allow to reference async chunks
+/******/ 		__nccwpck_require__.u = (chunkId) => {
+/******/ 			// return url for filenames based on template
+/******/ 			return "" + chunkId + ".index.cjs.js";
 /******/ 		};
 /******/ 	})();
 /******/ 	
@@ -206842,12 +207175,54 @@ module.exports = JSON.parse('[[[0,44],"disallowed_STD3_valid"],[[45,46],"valid"]
 /******/ 	
 /******/ 	if (typeof __nccwpck_require__ !== 'undefined') __nccwpck_require__.ab = __dirname + "/";
 /******/ 	
+/******/ 	/* webpack/runtime/require chunk loading */
+/******/ 	(() => {
+/******/ 		// no baseURI
+/******/ 		
+/******/ 		// object to store loaded chunks
+/******/ 		// "1" means "loaded", otherwise not loaded yet
+/******/ 		var installedChunks = {
+/******/ 			179: 1
+/******/ 		};
+/******/ 		
+/******/ 		// no on chunks loaded
+/******/ 		
+/******/ 		var installChunk = (chunk) => {
+/******/ 			var moreModules = chunk.modules, chunkIds = chunk.ids, runtime = chunk.runtime;
+/******/ 			for(var moduleId in moreModules) {
+/******/ 				if(__nccwpck_require__.o(moreModules, moduleId)) {
+/******/ 					__nccwpck_require__.m[moduleId] = moreModules[moduleId];
+/******/ 				}
+/******/ 			}
+/******/ 			if(runtime) runtime(__nccwpck_require__);
+/******/ 			for(var i = 0; i < chunkIds.length; i++)
+/******/ 				installedChunks[chunkIds[i]] = 1;
+/******/ 		
+/******/ 		};
+/******/ 		
+/******/ 		// require() chunk loading for javascript
+/******/ 		__nccwpck_require__.f.require = (chunkId, promises) => {
+/******/ 			// "1" is the signal for "already loaded"
+/******/ 			if(!installedChunks[chunkId]) {
+/******/ 				if(true) { // all chunks have JS
+/******/ 					installChunk(require("./" + __nccwpck_require__.u(chunkId)));
+/******/ 				} else installedChunks[chunkId] = 1;
+/******/ 			}
+/******/ 		};
+/******/ 		
+/******/ 		// no external install chunk
+/******/ 		
+/******/ 		// no HMR
+/******/ 		
+/******/ 		// no HMR manifest
+/******/ 	})();
+/******/ 	
 /************************************************************************/
 var __webpack_exports__ = {};
 // This entry need to be wrapped in an IIFE because it need to be isolated against other modules in the chunk.
 (() => {
 const { run } = __nccwpck_require__(93159);
-const { robot } = __nccwpck_require__(4130);
+const { robot } = __nccwpck_require__(92985);
 
 run(robot);
 

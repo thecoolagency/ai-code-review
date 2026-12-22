@@ -1,0 +1,352 @@
+import nock from 'nock';
+import fs from 'fs';
+import path from 'path';
+import { Probot, ProbotOctokit } from 'probot';
+
+const mockCodeReview = jest.fn();
+const MockChat = jest.fn();
+
+jest.mock('../src/chat', () => ({
+  Chat: MockChat.mockImplementation(() => ({ codeReview: mockCodeReview })),
+}));
+
+jest.mock('../src/store');
+
+import { robot } from '../src/bot';
+import * as store from '../src/store';
+import payload from './fixtures/pull_request.opened.json';
+
+const mockedStore = store as jest.Mocked<typeof store>;
+
+const privateKey = fs.readFileSync(
+  path.join(__dirname, 'fixtures/mock-cert.pem'),
+  'utf-8',
+);
+
+const PATCH = ['@@ -1,3 +1,4 @@', ' line one', '+line two', ' line three'].join(
+  '\n',
+);
+
+/** The installation the fixture payload belongs to. */
+const INSTALLATION_ID = 2;
+
+const compareResponse = {
+  commits: [{ sha: 'head-sha' }],
+  files: [{ filename: 'src/example.ts', status: 'modified', patch: PATCH }],
+};
+
+const mockAccessToken = () =>
+  nock('https://api.github.com')
+    .post(`/app/installations/${INSTALLATION_ID}/access_tokens`)
+    .reply(200, { token: 'test', permissions: { pull_requests: 'write' } });
+
+const mockCompare = (response: object = compareResponse) =>
+  nock('https://api.github.com')
+    .get('/repos/hiimbex/testing-things/compare/base-sha...head-sha')
+    .reply(200, response);
+
+const mockReviewComment = () =>
+  nock('https://api.github.com')
+    .post('/repos/hiimbex/testing-things/pulls/1/comments')
+    .reply(200);
+
+/** Captures the body of the issue comment the App posts, if it posts one. */
+const captureIssueComment = () => {
+  const seen: string[] = [];
+
+  nock('https://api.github.com')
+    .post('/repos/hiimbex/testing-things/issues/1/comments', (body: any) => {
+      seen.push(body.body);
+      return true;
+    })
+    .reply(200)
+    .persist();
+
+  return seen;
+};
+
+const settings = (overrides: Partial<store.InstallationSettings> = {}) => ({
+  openaiApiKey: null,
+  maxPatchLength: null,
+  ignore: null,
+  ...overrides,
+});
+
+describe('which OpenAI key an installation is served', () => {
+  let probot: Probot;
+
+  beforeEach(() => {
+    nock.disableNetConnect();
+
+    delete process.env.OPENAI_API_KEY;
+    delete process.env.ALLOW_SHARED_KEY;
+    delete process.env.MAX_PATCH_LENGTH;
+    delete process.env.IGNORE;
+    delete process.env.APP_BASE_URL;
+
+    MockChat.mockClear();
+    mockCodeReview.mockReset();
+    mockCodeReview.mockResolvedValue('Looks good to me!');
+
+    mockedStore.isConfigured.mockReset();
+    mockedStore.getSettings.mockReset();
+    mockedStore.forgetInstallation.mockReset();
+    mockedStore.forgetInstallation.mockResolvedValue(undefined);
+
+    probot = new Probot({
+      appId: 123,
+      privateKey,
+      Octokit: ProbotOctokit.defaults({
+        retry: { enabled: false },
+        throttle: { enabled: false },
+      }),
+    });
+    probot.load(robot);
+  });
+
+  afterEach(() => {
+    nock.cleanAll();
+    nock.enableNetConnect();
+  });
+
+  const receive = (action = 'opened') =>
+    probot.receive({
+      name: 'pull_request',
+      payload: { ...payload, action },
+    } as any);
+
+  test("uses the installation's own stored key in preference to the shared one", async () => {
+    // The shared key is set *and* a stored key exists: the stored one wins,
+    // so an operator who forgets to unset the env var does not quietly pay.
+    process.env.OPENAI_API_KEY = 'sk-operator-shared';
+    mockedStore.isConfigured.mockReturnValue(true);
+    mockedStore.getSettings.mockResolvedValue(
+      settings({ openaiApiKey: 'sk-customer-own' }),
+    );
+
+    mockAccessToken();
+    mockCompare();
+    mockReviewComment();
+
+    await receive();
+
+    expect(mockedStore.getSettings).toHaveBeenCalledWith(INSTALLATION_ID);
+    expect(MockChat).toHaveBeenCalledWith('sk-customer-own');
+    expect(MockChat).not.toHaveBeenCalledWith('sk-operator-shared');
+  });
+
+  test('refuses the shared key when a settings store is configured', async () => {
+    // Multi-tenant deployment, installation has set no key: it must not be
+    // served by the operator's key.
+    process.env.OPENAI_API_KEY = 'sk-operator-shared';
+    mockedStore.isConfigured.mockReturnValue(true);
+    mockedStore.getSettings.mockResolvedValue(null);
+
+    mockAccessToken();
+    const comments = captureIssueComment();
+
+    await receive();
+
+    expect(MockChat).not.toHaveBeenCalled();
+    expect(comments).toHaveLength(1);
+    expect(comments[0]).toContain('No OpenAI API key is set');
+  });
+
+  test('allows the shared key when an operator opts in explicitly', async () => {
+    process.env.OPENAI_API_KEY = 'sk-operator-shared';
+    process.env.ALLOW_SHARED_KEY = 'true';
+    mockedStore.isConfigured.mockReturnValue(true);
+    mockedStore.getSettings.mockResolvedValue(null);
+
+    mockAccessToken();
+    mockCompare();
+    mockReviewComment();
+
+    await receive();
+
+    expect(MockChat).toHaveBeenCalledWith('sk-operator-shared');
+  });
+
+  test('uses the environment key when there is no store at all', async () => {
+    // The GitHub Action and single-tenant deployments.
+    process.env.OPENAI_API_KEY = 'sk-single-tenant';
+    mockedStore.isConfigured.mockReturnValue(false);
+
+    mockAccessToken();
+    mockCompare();
+    mockReviewComment();
+
+    await receive();
+
+    expect(mockedStore.getSettings).not.toHaveBeenCalled();
+    expect(MockChat).toHaveBeenCalledWith('sk-single-tenant');
+  });
+
+  test('links to the settings page when the deployment knows its URL', async () => {
+    process.env.APP_BASE_URL = 'https://review.example.com/';
+    mockedStore.isConfigured.mockReturnValue(true);
+    mockedStore.getSettings.mockResolvedValue(null);
+
+    mockAccessToken();
+    const comments = captureIssueComment();
+
+    await receive();
+
+    expect(comments[0]).toContain('https://review.example.com/api/settings');
+  });
+
+  test('does not repeat the missing-key comment on every pushed commit', async () => {
+    mockedStore.isConfigured.mockReturnValue(true);
+    mockedStore.getSettings.mockResolvedValue(null);
+
+    const comments = captureIssueComment();
+
+    await receive('synchronize');
+
+    expect(comments).toHaveLength(0);
+  });
+
+  test('stays quiet when the store itself is unreachable', async () => {
+    // An operator-side outage is not the customer's fault, so it must not
+    // produce a comment telling them to set a key they may already have set.
+    process.env.OPENAI_API_KEY = 'sk-operator-shared';
+    mockedStore.isConfigured.mockReturnValue(true);
+    mockedStore.getSettings.mockRejectedValue(new Error('connection refused'));
+
+    const comments = captureIssueComment();
+
+    await receive();
+
+    expect(MockChat).not.toHaveBeenCalled();
+    expect(comments).toHaveLength(0);
+  });
+});
+
+describe('per-installation review options', () => {
+  let probot: Probot;
+
+  beforeEach(() => {
+    nock.disableNetConnect();
+    delete process.env.OPENAI_API_KEY;
+    delete process.env.MAX_PATCH_LENGTH;
+    delete process.env.IGNORE;
+
+    MockChat.mockClear();
+    mockCodeReview.mockReset();
+    mockCodeReview.mockResolvedValue('Looks good to me!');
+
+    mockedStore.isConfigured.mockReset();
+    mockedStore.isConfigured.mockReturnValue(true);
+    mockedStore.getSettings.mockReset();
+
+    probot = new Probot({
+      appId: 123,
+      privateKey,
+      Octokit: ProbotOctokit.defaults({
+        retry: { enabled: false },
+        throttle: { enabled: false },
+      }),
+    });
+    probot.load(robot);
+  });
+
+  afterEach(() => {
+    nock.cleanAll();
+    nock.enableNetConnect();
+  });
+
+  test("honours the installation's own diff-size limit over the deployment default", async () => {
+    process.env.MAX_PATCH_LENGTH = '100000';
+    mockedStore.getSettings.mockResolvedValue(
+      settings({ openaiApiKey: 'sk-customer', maxPatchLength: 5 }),
+    );
+
+    mockAccessToken();
+    mockCompare();
+
+    await probot.receive({
+      name: 'pull_request',
+      payload: { ...payload, action: 'opened' },
+    } as any);
+
+    // The patch is longer than 5 characters, so it is skipped entirely.
+    expect(mockCodeReview).not.toHaveBeenCalled();
+  });
+
+  test("honours the installation's own ignore list over the deployment default", async () => {
+    process.env.IGNORE = 'something-else.ts';
+    mockedStore.getSettings.mockResolvedValue(
+      settings({ openaiApiKey: 'sk-customer', ignore: 'src/example.ts' }),
+    );
+
+    mockAccessToken();
+    mockCompare();
+
+    await probot.receive({
+      name: 'pull_request',
+      payload: { ...payload, action: 'opened' },
+    } as any);
+
+    expect(mockCodeReview).not.toHaveBeenCalled();
+  });
+});
+
+describe('uninstalling', () => {
+  let probot: Probot;
+
+  beforeEach(() => {
+    nock.disableNetConnect();
+    mockedStore.isConfigured.mockReset();
+    mockedStore.forgetInstallation.mockReset();
+    mockedStore.forgetInstallation.mockResolvedValue(undefined);
+
+    probot = new Probot({
+      appId: 123,
+      privateKey,
+      Octokit: ProbotOctokit.defaults({
+        retry: { enabled: false },
+        throttle: { enabled: false },
+      }),
+    });
+    probot.load(robot);
+  });
+
+  afterEach(() => {
+    nock.cleanAll();
+    nock.enableNetConnect();
+  });
+
+  const uninstall = () =>
+    probot.receive({
+      name: 'installation',
+      payload: {
+        action: 'deleted',
+        installation: { id: INSTALLATION_ID, account: { login: 'hiimbex' } },
+      },
+    } as any);
+
+  test('forgets the stored key', async () => {
+    mockedStore.isConfigured.mockReturnValue(true);
+
+    await uninstall();
+
+    expect(mockedStore.forgetInstallation).toHaveBeenCalledWith(
+      INSTALLATION_ID,
+    );
+  });
+
+  test('does nothing when there is no store', async () => {
+    mockedStore.isConfigured.mockReturnValue(false);
+
+    await uninstall();
+
+    expect(mockedStore.forgetInstallation).not.toHaveBeenCalled();
+  });
+
+  test('survives a failure to forget', async () => {
+    mockedStore.isConfigured.mockReturnValue(true);
+    mockedStore.forgetInstallation.mockRejectedValue(new Error('db down'));
+
+    await expect(uninstall()).resolves.not.toThrow();
+  });
+});
