@@ -1,0 +1,147 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
+
+import {
+  mayConfigure,
+  openSession,
+  SESSION_COOKIE,
+} from '../../src/github-auth.js';
+import {
+  baseUrl,
+  parseCookies,
+  readForm,
+  redirect,
+  sendHtml,
+} from '../../src/http.js';
+import { errorPage } from '../../src/settings-page.js';
+import { deleteApiKey, putApiKey, putOptions } from '../../src/store.js';
+
+/**
+ * An OpenAI key is opaque, so this checks shape rather than contents: no
+ * whitespace or control characters, and a plausible length. The `sk-` prefix
+ * is deliberately not required, because OPENAI_API_ENDPOINT lets an
+ * installation point at a compatible provider that issues other formats.
+ */
+const looksLikeApiKey = (value: string): boolean =>
+  value.length >= 20 &&
+  value.length <= 512 &&
+  // eslint-disable-next-line no-control-regex
+  !/[\s\u0000-\u001f\u007f]/.test(value);
+
+const parseMaxPatchLength = (raw: string | undefined): number | null => {
+  if (!raw || raw.trim() === '') {
+    return null;
+  }
+
+  const parsed = Number(raw);
+
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+};
+
+/**
+ * The ignore list to store, or null to leave it unset.
+ *
+ * An empty answer is not the same as no answer. The form always submits this
+ * field, so a submitted-but-empty value means the customer cleared the list and
+ * wants nothing ignored; storing null there would read as "never configured"
+ * and quietly reinstate the deployment-wide IGNORE. Null is reserved for the
+ * field being absent altogether.
+ */
+const normalizeIgnore = (raw: string | undefined): string | null => {
+  if (raw === undefined) {
+    return null;
+  }
+
+  return raw
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '')
+    .join('\n');
+};
+
+/** Saves or removes the key and options for one installation. */
+export default async function handler(
+  req: IncomingMessage,
+  res: ServerResponse,
+): Promise<void> {
+  const origin = baseUrl(req);
+
+  if (req.method !== 'POST') {
+    res.statusCode = 405;
+    res.setHeader('Allow', 'POST');
+    res.end();
+    return;
+  }
+
+  // The session cookie is SameSite=Lax, which already keeps browsers from
+  // sending it on a cross-site POST. Checking Origin as well costs nothing
+  // and does not depend on that behaviour holding everywhere.
+  const requestOrigin = req.headers.origin;
+
+  if (requestOrigin && requestOrigin !== origin) {
+    sendHtml(res, 403, errorPage('Cross-site request rejected.'));
+    return;
+  }
+
+  const session = openSession(parseCookies(req)[SESSION_COOKIE]);
+
+  if (!session) {
+    redirect(res, '/api/settings');
+    return;
+  }
+
+  let form: Record<string, string>;
+
+  try {
+    form = await readForm(req);
+  } catch {
+    sendHtml(res, 413, errorPage('That request was too large.'));
+    return;
+  }
+
+  const installationId = Number(form.installation_id);
+
+  if (!Number.isInteger(installationId) || installationId <= 0) {
+    sendHtml(res, 400, errorPage('Missing installation.'));
+    return;
+  }
+
+  try {
+    // Authorization is asked of GitHub on every write. The form field is
+    // attacker-controlled, so being signed in is not enough on its own.
+    if (!(await mayConfigure(session, installationId))) {
+      redirect(res, '/api/settings?notice=forbidden');
+      return;
+    }
+
+    if (form.action === 'remove') {
+      await deleteApiKey(installationId);
+      redirect(res, '/api/settings?notice=removed');
+      return;
+    }
+
+    const apiKey = (form.api_key ?? '').trim();
+
+    if (apiKey !== '') {
+      if (!looksLikeApiKey(apiKey)) {
+        redirect(res, '/api/settings?notice=invalid');
+        return;
+      }
+
+      await putApiKey(installationId, apiKey);
+    }
+
+    await putOptions(installationId, {
+      maxPatchLength: parseMaxPatchLength(form.max_patch_length),
+      ignore: normalizeIgnore(form.ignore),
+    });
+
+    redirect(res, '/api/settings?notice=saved');
+  } catch (error) {
+    // Log the failure, never the submitted key.
+    console.error(
+      `saving settings for installation ${installationId} failed`,
+      error,
+    );
+    redirect(res, '/api/settings?notice=failed');
+  }
+}

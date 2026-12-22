@@ -12,12 +12,19 @@ Install: [apps/codereview-ai-tca](https://github.com/apps/codereview-ai-tca)
 
 ### Configuration
 
-1. Go to the repo homepage which you want to integrate this bot with
-2. Click `Settings`
-3. Click `Actions` under `Secrets and variables`
-4. Change to the `Variables` tab and create a new variable `OPENAI_API_KEY`
-   with the value of your OpenAI API key (for the GitHub Action integration,
-   set it in `Secrets` instead)
+Each installation brings its own OpenAI API key. After installing, open the
+App's settings page (`/api/settings` on the deployment, linked from the
+comment the bot leaves when no key is set), sign in with GitHub, and paste
+your key. You can also set a maximum diff size and a list of paths to skip
+there.
+
+The key is encrypted before it is stored, is never displayed again, and is
+deleted when the App is uninstalled. Organization installations are
+configurable by organization owners only.
+
+If you use the **GitHub Action** rather than the App, set `OPENAI_API_KEY` as
+an Actions secret and pass it through `env` in the workflow instead; the
+Action has no settings page.
 
 ### Start using
 
@@ -26,24 +33,142 @@ files.
 
 ## Environment variables
 
-All of these are optional and can be set as environment variables (or as
-`env` entries when running the GitHub Action):
+### Review behaviour
 
-| Variable | Description | Default |
-| --- | --- | --- |
-| `OPENAI_API_KEY` | OpenAI API key. If unset, the bot reads the `OPENAI_API_KEY` Actions variable of the target repo. | — |
-| `OPENAI_API_ENDPOINT` | OpenAI-compatible API base URL. Any provider implementing `/chat/completions` works. | `https://api.openai.com/v1` |
-| `MODEL` | Model used for reviews. Any model the endpoint serves; set it to whatever is current for you, e.g. `gpt-5.6-luna` to cut cost. | `gpt-5.6-terra` |
-| `PROMPT` | Custom review prompt prepended to each patch. | A brief code-review instruction |
-| `LANGUAGE` | Natural language the review should be written in (e.g. `Chinese`, `French`). | Model default (English) |
-| `temperature` | Sampling temperature passed to the model (`0` is allowed). | `1` |
-| `top_p` | Nucleus sampling parameter (`0` is allowed). | `1` |
-| `max_tokens` | Maximum tokens in the model response. | Model default |
-| `MAX_PATCH_LENGTH` | Skip files whose patch exceeds this many characters. | Unlimited |
-| `IGNORE` | Newline-separated list of file paths to skip. | — |
-| `TARGET_LABEL` | If set, only review pull requests carrying this label. | — |
-| `OPENAI_TIMEOUT_MS` | Per-request timeout. Files are reviewed sequentially, so a hung request stalls the whole run. | `120000` |
-| `OPENAI_MAX_RETRIES` | Retries for failed API requests. | `2` |
+All optional. For the App these are deployment-wide defaults; an
+installation's own settings take precedence over `MAX_PATCH_LENGTH` and
+`IGNORE`.
+
+| Variable              | Description                                                                                                                    | Default                         |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------- |
+| `OPENAI_API_ENDPOINT` | OpenAI-compatible API base URL. Any provider implementing `/chat/completions` works.                                           | `https://api.openai.com/v1`     |
+| `MODEL`               | Model used for reviews. Any model the endpoint serves; set it to whatever is current for you, e.g. `gpt-5.6-luna` to cut cost. | `gpt-5.6-terra`                 |
+| `PROMPT`              | Custom review prompt prepended to each patch.                                                                                  | A brief code-review instruction |
+| `LANGUAGE`            | Natural language the review should be written in (e.g. `Chinese`, `French`).                                                   | Model default (English)         |
+| `temperature`         | Sampling temperature passed to the model (`0` is allowed).                                                                     | `1`                             |
+| `top_p`               | Nucleus sampling parameter (`0` is allowed).                                                                                   | `1`                             |
+| `max_tokens`          | Maximum tokens in the model response.                                                                                          | Model default                   |
+| `MAX_PATCH_LENGTH`    | Skip files whose patch exceeds this many characters.                                                                           | Unlimited                       |
+| `IGNORE`              | Newline-separated list of file paths to skip. One whole path per line — see below.                                             | —                               |
+| `TARGET_LABEL`        | If set, only review pull requests carrying this label.                                                                         | —                               |
+| `OPENAI_TIMEOUT_MS`   | Per-request timeout. Files are reviewed sequentially, so a hung request stalls the whole run.                                  | `120000`                        |
+| `OPENAI_MAX_RETRIES`  | Retries for failed API requests.                                                                                               | `2`                             |
+
+#### What `IGNORE` matches
+
+Each line is compared for exact equality against the file's path as GitHub
+reports it in the pull request: repository-relative, forward-slash separated,
+and case-sensitive. Blank lines are dropped and each line is trimmed, so a list
+pasted with Windows line endings works.
+
+It is not a glob. A line matches a path exactly, with one exception: a line
+ending in `/` matches everything beneath that directory. So to skip a
+generated directory, name the directory:
+
+```
+action/
+package-lock.json
+```
+
+`action/` skips `action/index.cjs` and `action/src/bot.d.ts` alike;
+`package-lock.json` skips exactly that file. A renamed file is matched on its
+new path, since that is the one GitHub reports.
+
+### Hosting the App
+
+| Variable                                   | Description                                                                                                                                                                                |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `APP_ID`, `PRIVATE_KEY`, `WEBHOOK_SECRET`  | The GitHub App's own credentials, read by Probot.                                                                                                                                          |
+| `DATABASE_URL`                             | Postgres holding per-installation settings. Setting this puts the deployment in multi-tenant mode. Use the provider's **pooled** connection string.                                        |
+| `ENCRYPTION_KEY`                           | 32 random bytes, base64. Encrypts stored API keys and the session cookie. Generate with `npm run generate-key`. **Back this up — see below.**                                              |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | The App's OAuth credentials, for signing in to the settings page.                                                                                                                          |
+| `APP_BASE_URL`                             | The deployment's public origin, e.g. `https://example.vercel.app`. Used to build the OAuth redirect and to link to the settings page from comments. Inferred from `VERCEL_URL` when unset. |
+| `OPENAI_API_KEY`                           | A single shared key. **See the warning below.**                                                                                                                                            |
+| `ALLOW_SHARED_KEY`                         | Set to `true` to permit `OPENAI_API_KEY` even when `DATABASE_URL` is set.                                                                                                                  |
+| `GITHUB_API_URL`, `GITHUB_SERVER_URL`      | Point the App at a GitHub Enterprise Server instance.                                                                                                                                      |
+
+> **Do not set `OPENAI_API_KEY` on a multi-tenant deployment.** It would bill
+> every installation's reviews to one account. When `DATABASE_URL` is set the
+> shared key is refused unless `ALLOW_SHARED_KEY=true`, so the safe
+> configuration is simply to leave it unset. Single-tenant deployments and the
+> GitHub Action have no `DATABASE_URL` and use it normally.
+
+Which key an installation is served, in order:
+
+1. the key stored for that installation, if any;
+2. `OPENAI_API_KEY`, if no store is configured or `ALLOW_SHARED_KEY=true`;
+3. otherwise nothing — the bot comments once with a link to the settings page.
+
+A stored key that cannot be read — because the store is unreachable, or
+because it was encrypted under a previous `ENCRYPTION_KEY` — is never treated
+as absent. The review is abandoned and the failure logged, with no comment and
+no fall back to step 2, even where `ALLOW_SHARED_KEY=true` would otherwise
+permit it. An installation's reviews are never billed to the shared key
+because its own key could not be decrypted.
+
+One key serves one installation. An organization installation has a single
+key, used for every repository that installation covers; there is no
+per-repository key.
+
+> **`ENCRYPTION_KEY` is durable secret material — keep a backup.** It is not
+> derived from anything and is not recoverable. Lose it, or change it, and
+> every stored key becomes undecryptable and every signed-in session is
+> invalidated: customers are signed out and must re-enter their API keys on the
+> settings page. There is no key-version or multi-key rotation path, so
+> rotating it is a deliberate reset, not a routine operation. The App fails
+> closed rather than reviewing with the wrong key, so the visible symptom is
+> reviews stopping, not reviews going to the wrong account.
+
+A stored key is deleted when the App receives GitHub's uninstall event for that
+installation. GitHub retries a failed delivery, but a key is not guaranteed to
+be removed the instant someone uninstalls: if the deployment or the database is
+unreachable for every retry, the row survives until something deletes it.
+
+> **Upgrading:** earlier versions also read an `OPENAI_API_KEY` repository
+> *Actions variable* as a fallback. That path is gone — a repository variable
+> is readable by anyone who can open the repository's settings, which is the
+> wrong place for a credential. Installations that relied on it must set their
+> key on the settings page instead.
+
+### Setting it up
+
+1. Create a Postgres database and apply the schema over the provider's
+   **direct** (session-mode) connection string, not the pooled one:
+   ```sh
+   psql "$DIRECT_DATABASE_URL" -f db/migrations/001_installation_settings.sql
+   ```
+   Providers hand out two connection strings and document the direct one for
+   migrations, because a transaction-mode pooler keeps no session state between
+   statements. This migration is a single `CREATE TABLE IF NOT EXISTS` and will
+   likely survive the pooled string too, but use the direct one as the schema
+   grows. On Neon the direct host omits `-pooler`; on Supabase it is port 5432
+   rather than the pooler's 6543. The pooled string is what the running App
+   wants.
+2. Set the variables above on the deployment, with `DATABASE_URL` set to the
+   **pooled** string.
+3. In the App's settings on GitHub, add `<APP_BASE_URL>/api/auth/callback` as
+   a **Callback URL**, and set the webhook URL to
+   `<APP_BASE_URL>/api/github/webhooks`.
+4. Give the App these repository permissions: **Pull requests: Read & write**,
+   **Contents: Read-only**, **Metadata: Read-only**, and subscribe it to the
+   **Pull request** event so reviews fire. The `installation` event needs no
+   subscription — GitHub
+   [delivers it to every App and it cannot be subscribed to manually](https://docs.github.com/en/webhooks/webhook-events-and-payloads#installation)
+   — so stored keys are deleted on uninstall without further configuration.
+5. Give the App the **Members: Read-only** _organization_ permission. Reviewing
+   does not need it; the settings page does. Before storing a key for an
+   organization the App asks GitHub whether the signed-in user is an active
+   admin of it, and
+   [that endpoint requires Members (read)](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps).
+   Without the permission GitHub refuses the call and every organization
+   installation looks unadministered, so no one can configure a key for one.
+   Personal installations are unaffected — they are matched on account id and
+   need no organization permission.
+
+> Adding a permission to an App that is already installed does not take effect
+> on its own: GitHub asks each existing installation's owner to approve it, and
+> until they do, that installation keeps the old set. Expect to re-approve your
+> own installations after step 5.
 
 ## How comments are placed
 
@@ -56,10 +181,21 @@ pull request comment prefixed with the filename instead of being dropped.
 ## Development
 
 ```sh
-npm install       # install dependencies
-npm run typecheck # tsc --noEmit
-npm test          # run the jest test suite
-npm run build     # build the Vercel bundle and the GitHub Action bundle
+npm install          # install dependencies
+npm run typecheck    # tsc --noEmit
+npm test             # run the jest test suite
+npm run build        # build the Vercel bundle and the GitHub Action bundle
+npm run generate-key # print a value for ENCRYPTION_KEY
+```
+
+`npm run test:integration` additionally exercises the settings store and the
+settings routes against a real Postgres and a stubbed GitHub. It needs
+`DATABASE_URL` (pointing at a database with `db/migrations` applied) and
+`ENCRYPTION_KEY`, and skips with a message when they are unset:
+
+```sh
+DATABASE_URL=postgres://… ENCRYPTION_KEY=$(npm run --silent generate-key) \
+  npm run test:integration
 ```
 
 The GitHub Action runs the committed bundle at `action/index.cjs`, so

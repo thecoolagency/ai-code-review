@@ -12,6 +12,10 @@
 
 # The list of events the GitHub App subscribes to.
 # Uncomment the event names below to enable them.
+#
+# The `installation` event is not listed here: GitHub delivers it to every App
+# and it cannot be subscribed to manually. src/bot.ts handles
+# `installation.deleted` to forget a customer's stored API key on uninstall.
 default_events:
   # - check_run
   # - check_suite
@@ -23,19 +27,19 @@ default_events:
   # - fork
   # - gollum
   # - issue_comment
-  - issues
-# - label
-# - milestone
-# - member
-# - membership
-# - org_block
-# - organization
-# - page_build
-# - project
-# - project_card
-# - project_column
-# - public
-# - pull_request
+  # - issues
+  # - label
+  # - milestone
+  # - member
+  # - membership
+  # - org_block
+  # - organization
+  # - page_build
+  # - project
+  # - project_card
+  # - project_column
+  # - public
+  - pull_request
 # - pull_request_review
 # - pull_request_review_comment
 # - push
@@ -62,7 +66,7 @@ default_permissions:
 
   # Repository contents, commits, branches, downloads, releases, and merges.
   # https://developer.github.com/v3/apps/permissions/#permission-on-contents
-  # contents: read
+  contents: read
 
   # Deployments and deployment statuses.
   # https://developer.github.com/v3/apps/permissions/#permission-on-deployments
@@ -70,7 +74,7 @@ default_permissions:
 
   # Issues and related comments, assignees, labels, and milestones.
   # https://developer.github.com/v3/apps/permissions/#permission-on-issues
-  issues: write
+  # issues: read
 
   # Search repositories, list collaborators, and access repository metadata.
   # https://developer.github.com/v3/apps/permissions/#metadata-permissions
@@ -82,7 +86,7 @@ default_permissions:
 
   # Pull requests and related comments, assignees, labels, milestones, and merges.
   # https://developer.github.com/v3/apps/permissions/#permission-on-pull-requests
-  # pull_requests: read
+  pull_requests: write
 
   # Manage the post-receive hooks for a repository.
   # https://developer.github.com/v3/apps/permissions/#permission-on-repository-hooks
@@ -102,7 +106,15 @@ default_permissions:
 
   # Organization members and teams.
   # https://developer.github.com/v3/apps/permissions/#permission-on-members
-  # members: read
+  #
+  # Required by the settings page, not by reviewing. Before it stores a key
+  # for an organization installation, the App asks GitHub whether the signed-in
+  # user is an active *admin* of that organization
+  # (GET /orgs/{org}/memberships/{username}), so a plain member cannot set or
+  # replace the organization's key. That endpoint needs Members (read); without
+  # it the call is refused and every organization installation silently looks
+  # unadministered.
+  members: read
 
   # View and manage users blocked by the organization.
   # https://developer.github.com/v3/apps/permissions/#permission-on-organization-user-blocking

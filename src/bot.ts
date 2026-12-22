@@ -2,16 +2,119 @@ import { Context, Probot } from 'probot';
 
 import { Chat } from './chat.js';
 import { reviewAnchorLine } from './diff.js';
+import * as store from './store.js';
 
-const OPENAI_API_KEY = 'OPENAI_API_KEY';
-const MAX_PATCH_LENGTH = process.env.MAX_PATCH_LENGTH
-  ? +process.env.MAX_PATCH_LENGTH
-  : Infinity;
+type ResolvedConfig = {
+  chat: Chat;
+  maxPatchLength: number;
+  ignoreList: string[];
+};
+
+/** The events this App reviews on, as one type for the helpers below. */
+type ReviewContext = Context<
+  | 'pull_request.opened'
+  | 'pull_request.reopened'
+  | 'pull_request.ready_for_review'
+  | 'pull_request.synchronize'
+>;
+
+const APP_PAGE = 'https://github.com/apps/codereview-ai-tca';
+
+/**
+ * Where a customer sets their own key. Falls back to the App's GitHub page
+ * when the deployment has not been told its own URL, which is better than
+ * linking nowhere.
+ */
+const settingsUrl = (): string => {
+  const base = process.env.APP_BASE_URL;
+
+  return base ? `${base.replace(/\/$/, '')}/api/settings` : APP_PAGE;
+};
+
+/**
+ * The patch-size limit a value asks for, or Infinity for no limit.
+ *
+ * Every source goes through here — the environment and the settings store
+ * alike. Parsed rather than coerced: `+'banana'` is NaN, and every comparison
+ * with NaN is false, so a bad value would not raise the limit but remove it,
+ * sending patches of any size to the API. Zero and negatives are refused for
+ * the mirror-image reason: they would silently skip every file.
+ */
+const patchLimit = (
+  raw: string | number | null | undefined,
+  source: string,
+): number => {
+  if (raw === null || raw === undefined || raw === '') {
+    return Infinity;
+  }
+
+  const parsed = Number(raw);
+
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    // Name the source: an operator reading this needs to know whether to fix
+    // a deployment variable or an installation's saved settings.
+    console.warn(`${source} is not a positive number, ignoring it: ${raw}`);
+
+    return Infinity;
+  }
+
+  return parsed;
+};
+
+/**
+ * One path per line, trimmed, blanks dropped.
+ *
+ * Shared by the environment and the settings store so the two cannot drift.
+ * Splitting on /\r?\n/ and trimming matters for the environment in
+ * particular: a list pasted with Windows line endings used to yield entries
+ * ending in \r, which match no repository path, so the whole list silently
+ * did nothing while appearing to be set.
+ */
+const parseIgnoreList = (raw: string): string[] =>
+  raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+
+const envIgnoreList = (): string[] =>
+  parseIgnoreList(process.env.IGNORE || process.env.ignore || '');
+
+/**
+ * Whether a changed file is covered by the ignore list.
+ *
+ * An entry matches a path exactly, except one ending in `/`, which matches
+ * everything beneath that directory. Exact matching alone cannot express
+ * "skip this generated directory": this repository's own `action/` holds
+ * twenty-odd build artefacts whose names change with the bundle, so listing
+ * each is both unreadable and stale after the next build — and the bot
+ * reviewing its own committed bundle is most of the review traffic here.
+ *
+ * A trailing slash is safe to give this meaning because no file's path ends
+ * in one, so no list that already worked changes meaning.
+ */
+const isIgnored = (filename: string, ignoreList: string[]): boolean =>
+  ignoreList.some((entry) =>
+    entry.endsWith('/') ? filename.startsWith(entry) : filename === entry,
+  );
+
+/**
+ * Whether the deployment-wide OPENAI_API_KEY may be used to serve an
+ * installation.
+ *
+ * On a multi-tenant deployment it must not be: it would silently bill the
+ * operator for every customer's reviews and make the per-installation key
+ * unreachable. Having a settings store configured is taken as the signal that
+ * the deployment is multi-tenant, so the shared key is refused there unless
+ * an operator opts in explicitly. Single-tenant deployments and the GitHub
+ * Action have no store and are unaffected.
+ */
+const sharedKeyAllowed = (): boolean =>
+  !store.isConfigured() || process.env.ALLOW_SHARED_KEY === 'true';
 
 const postFallbackComment = (
   context: Context,
   filename: string,
-  body: string
+  body: string,
 ) => {
   const repo = context.repo();
 
@@ -24,38 +127,118 @@ const postFallbackComment = (
 };
 
 export const robot = (app: Probot) => {
-  const loadChat = async (context: Context) => {
-    if (process.env.OPENAI_API_KEY) {
-      return new Chat(process.env.OPENAI_API_KEY);
+  /**
+   * Resolve the key and options for the installation this event belongs to.
+   *
+   * Order matters: the installation's own key wins, so a customer who sets
+   * one is never served by somebody else's.
+   */
+  const loadConfig = async (
+    context: ReviewContext,
+  ): Promise<ResolvedConfig | null> => {
+    const installationId = context.payload.installation?.id;
+    let stored: store.InstallationSettings | null = null;
+
+    if (store.isConfigured() && installationId) {
+      try {
+        stored = await store.getSettings(installationId);
+      } catch (e) {
+        // A store that is configured but unreachable is an operator problem,
+        // not the customer's. Say so in the log and fall through rather than
+        // telling them to set a key they have already set.
+        console.error(
+          `reading settings for installation ${installationId} failed`,
+          e,
+        );
+        return null;
+      }
+    }
+
+    const apiKey =
+      stored?.openaiApiKey ??
+      (sharedKeyAllowed() ? process.env.OPENAI_API_KEY : undefined);
+
+    if (!apiKey) {
+      await reportMissingKey(context);
+      return null;
+    }
+
+    return {
+      chat: new Chat(apiKey),
+      // A stored limit is validated exactly like a configured one. The column
+      // is an INTEGER so it cannot hold NaN, but nothing stops a zero or a
+      // negative reaching it out of band, and either would skip every file.
+      maxPatchLength:
+        stored?.maxPatchLength != null
+          ? patchLimit(
+              stored.maxPatchLength,
+              `the saved patch-size limit for installation ${installationId}`,
+            )
+          : patchLimit(process.env.MAX_PATCH_LENGTH, 'MAX_PATCH_LENGTH'),
+      // Compare against null, not truthiness: a stored empty string means the
+      // customer cleared the list and wants nothing ignored, which is not the
+      // same as never having set one and inheriting the deployment's default.
+      ignoreList:
+        stored?.ignore != null
+          ? parseIgnoreList(stored.ignore)
+          : envIgnoreList(),
+    };
+  };
+
+  /**
+   * Tell the customer how to set a key — once per pull request, not on every
+   * push. `synchronize` fires on each commit, and repeating this comment
+   * there would bury the pull request in identical notices.
+   */
+  const reportMissingKey = async (context: ReviewContext) => {
+    if (context.payload.action === 'synchronize') {
+      console.log('no API key configured; staying quiet on synchronize');
+      return;
     }
 
     const repo = context.repo();
 
     try {
-      const { data } = (await context.octokit.request(
-        'GET /repos/{owner}/{repo}/actions/variables/{name}',
-        {
-          owner: repo.owner,
-          repo: repo.repo,
-          name: OPENAI_API_KEY,
-        }
-      )) as any;
-
-      if (!data?.value) {
-        return null;
-      }
-
-      return new Chat(data.value);
-    } catch {
       await context.octokit.issues.createComment({
         repo: repo.repo,
         owner: repo.owner,
         issue_number: context.pullRequest().pull_number,
-        body: `Seems you are using me but didn't set OPENAI_API_KEY in Variables/Secrets for this repo. You could follow the [readme](https://github.com/thecoolagency/ChatGPT-CodeReview) for more information.`,
+        // The migration line earns its place: until this version the key was
+        // read from the repository's OPENAI_API_KEY Actions variable, which is
+        // what the old README told people to set. Without saying so, an
+        // installation that did exactly that is told no key is set — which
+        // from where they are standing is simply false, and sends them to
+        // re-check a variable that is still sitting there being ignored.
+        body:
+          `No OpenAI API key is set for this installation, so there is nothing to review with.\n\n` +
+          `An organization owner can add one on the [settings page](${settingsUrl()}). The key is encrypted before it is stored, is never displayed again, and is deleted if the App is uninstalled.\n\n` +
+          `_Upgrading from an earlier version? The \`OPENAI_API_KEY\` repository *Actions variable* is no longer read — a repository variable is visible to anyone who can see the repository's settings, which is the wrong place for a credential. Setting the key on the settings page replaces it._`,
       });
-      return null;
+    } catch (e) {
+      console.error('could not post the missing-key comment', e);
     }
   };
+
+  // Forget a customer's key when they uninstall. Keeping credentials for an
+  // installation that no longer exists would be indefensible, and the
+  // privacy policy promises otherwise.
+  app.on('installation.deleted', async (context) => {
+    const installationId = context.payload.installation.id;
+
+    if (!store.isConfigured()) {
+      return;
+    }
+
+    try {
+      await store.forgetInstallation(installationId);
+      console.info(`forgot settings for installation ${installationId}`);
+    } catch (e) {
+      console.error(
+        `could not forget settings for installation ${installationId}`,
+        e,
+      );
+    }
+  });
 
   app.on(
     [
@@ -71,15 +254,10 @@ export const robot = (app: Probot) => {
     ],
     async (context) => {
       const repo = context.repo();
-      const chat = await loadChat(context);
-
-      if (!chat) {
-        console.log('Chat initialized failed');
-        return 'no chat';
-      }
-
       const pull_request = context.payload.pull_request;
 
+      // Check the payload before spending a database round trip or a comment
+      // on a pull request that is not eligible for review at all.
       if (
         pull_request.state === 'closed' ||
         pull_request.locked ||
@@ -98,6 +276,15 @@ export const robot = (app: Probot) => {
         console.log('no target label attached');
         return 'no target label attached';
       }
+
+      const config = await loadConfig(context);
+
+      if (!config) {
+        console.log('Chat initialized failed');
+        return 'no chat';
+      }
+
+      const { chat, maxPatchLength, ignoreList } = config;
 
       const data = await context.octokit.repos.compareCommits({
         owner: repo.owner,
@@ -120,16 +307,12 @@ export const robot = (app: Probot) => {
 
         const filesNames = files?.map((file) => file.filename) || [];
         changedFiles = changedFiles?.filter((file) =>
-          filesNames.includes(file.filename)
+          filesNames.includes(file.filename),
         );
       }
 
-      const ignoreList = (process.env.IGNORE || process.env.ignore || '')
-        .split('\n')
-        .filter((v) => v !== '');
-
       changedFiles = changedFiles?.filter(
-        (file) => !ignoreList.includes(file.filename)
+        (file) => !isIgnored(file.filename, ignoreList),
       );
 
       if (!changedFiles?.length) {
@@ -147,10 +330,8 @@ export const robot = (app: Probot) => {
           continue;
         }
 
-        if (!patch || patch.length > MAX_PATCH_LENGTH) {
-          console.log(
-            `${file.filename} skipped because its diff is too large`
-          );
+        if (!patch || patch.length > maxPatchLength) {
+          console.log(`${file.filename} skipped because its diff is too large`);
           continue;
         }
         try {
@@ -184,7 +365,7 @@ export const robot = (app: Probot) => {
             // to a plain PR comment keeps the review rather than dropping it.
             console.error(
               `anchored comment for ${file.filename} failed, falling back`,
-              e
+              e,
             );
             await postFallbackComment(context, file.filename, res);
           }
@@ -196,10 +377,10 @@ export const robot = (app: Probot) => {
       console.timeEnd('gpt cost');
       console.info(
         'successfully reviewed',
-        context.payload.pull_request.html_url
+        context.payload.pull_request.html_url,
       );
 
       return 'success';
-    }
+    },
   );
 };

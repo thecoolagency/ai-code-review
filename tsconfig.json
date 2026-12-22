@@ -68,6 +68,10 @@
   },
   "include": [
     "src/",
+    /* api/ holds the Vercel serverless entrypoints: the webhook handler and
+       the settings routes. It was previously outside the program, so nothing
+       under it was typechecked at all. */
+    "api/",
     "*.ts",
   ],
   "compileOnSave": false
