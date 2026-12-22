@@ -155,22 +155,33 @@ describe('session sealing', () => {
     expect(openSession(expired)).toBeNull();
   });
 
-  test('rejects a session whose expiry is not a finite number', () => {
-    // typeof NaN === 'number' and NaN <= Date.now() is false, so a NaN expiry
-    // would read as "not yet expired" and the session would never time out.
-    // Sealed here deliberately, since the check must not rely on JSON being
-    // unable to carry NaN.
+  test('rejects a session whose expiry did not survive serialisation', () => {
+    // JSON has no NaN or Infinity literals, so JSON.stringify writes null for
+    // all three and JSON.parse can never hand back a non-finite number. This
+    // therefore covers what the wire can actually carry — null — and not the
+    // Number.isFinite branch, which no sealed session can reach. That branch
+    // is deliberate defence in depth and is not exercisable from here; a test
+    // claiming otherwise would only look like it covered it.
     for (const expiresAt of [NaN, Infinity, -Infinity]) {
-      const sealed = sealSession({ ...session, expiresAt });
-
-      expect(openSession(sealed)).toBeNull();
+      expect(JSON.parse(JSON.stringify({ expiresAt })).expiresAt).toBeNull();
+      expect(openSession(sealSession({ ...session, expiresAt }))).toBeNull();
     }
   });
 
-  test('rejects a session whose expiry is exactly now', () => {
-    const sealed = sealSession({ ...session, expiresAt: Date.now() });
+  test('treats an expiry of exactly now as expired', () => {
+    // The clock must be frozen. Unfrozen, a millisecond normally passes
+    // between sealing and opening, so a `<` comparison also rejects and the
+    // test passes whether or not the boundary is handled — it would report
+    // success for the bug it exists to catch.
+    jest.useFakeTimers().setSystemTime(new Date('2026-01-01T00:00:00Z'));
 
-    expect(openSession(sealed)).toBeNull();
+    try {
+      const sealed = sealSession({ ...session, expiresAt: Date.now() });
+
+      expect(openSession(sealed)).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   test('rejects a session sealed under a different master key', () => {
