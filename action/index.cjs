@@ -199039,7 +199039,10 @@ const robot = (app) => {
         return {
             chat: new chat_Chat(apiKey),
             maxPatchLength: (_c = stored === null || stored === void 0 ? void 0 : stored.maxPatchLength) !== null && _c !== void 0 ? _c : envMaxPatchLength(),
-            ignoreList: (stored === null || stored === void 0 ? void 0 : stored.ignore)
+            // Compare against null, not truthiness: a stored empty string means the
+            // customer cleared the list and wants nothing ignored, which is not the
+            // same as never having set one and inheriting the deployment's default.
+            ignoreList: (stored === null || stored === void 0 ? void 0 : stored.ignore) != null
                 ? stored.ignore.split('\n').filter((v) => v !== '')
                 : envIgnoreList(),
         };

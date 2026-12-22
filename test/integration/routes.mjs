@@ -45,8 +45,10 @@ const gh = await listen(async (req, res) => {
       { id: ADMIN_INSTALL,  target_type: 'Organization', account: { login: 'acme', id: 7 } },
       { id: MEMBER_INSTALL, target_type: 'Organization', account: { login: 'other', id: 8 } },
     ] });
-  if (url.pathname === '/orgs/acme/memberships/octocat') return json({ role: 'admin', state: 'active' });
-  if (url.pathname === '/orgs/other/memberships/octocat') return json({ role: 'member', state: 'active' });
+  // The authenticated-user form: no username in the path, so the answer is
+  // always about whoever holds the token.
+  if (url.pathname === '/user/memberships/orgs/acme') return json({ role: 'admin', state: 'active' });
+  if (url.pathname === '/user/memberships/orgs/other') return json({ role: 'member', state: 'active' });
   return json({}, 404);
 });
 process.env.GITHUB_API_URL = `http://127.0.0.1:${gh.port}`;

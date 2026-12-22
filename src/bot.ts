@@ -108,9 +108,13 @@ export const robot = (app: Probot) => {
     return {
       chat: new Chat(apiKey),
       maxPatchLength: stored?.maxPatchLength ?? envMaxPatchLength(),
-      ignoreList: stored?.ignore
-        ? stored.ignore.split('\n').filter((v) => v !== '')
-        : envIgnoreList(),
+      // Compare against null, not truthiness: a stored empty string means the
+      // customer cleared the list and wants nothing ignored, which is not the
+      // same as never having set one and inheriting the deployment's default.
+      ignoreList:
+        stored?.ignore != null
+          ? stored.ignore.split('\n').filter((v) => v !== '')
+          : envIgnoreList(),
     };
   };
 

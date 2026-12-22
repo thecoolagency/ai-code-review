@@ -191,7 +191,7 @@ describe('administrableInstallations', () => {
           account: { login: 'acme', id: 7 },
         },
       ]),
-      '/orgs/acme/memberships/octocat': {
+      '/user/memberships/orgs/acme': {
         body: { role: 'admin', state: 'active' },
       },
     });
@@ -210,7 +210,7 @@ describe('administrableInstallations', () => {
           account: { login: 'acme', id: 7 },
         },
       ]),
-      '/orgs/acme/memberships/octocat': {
+      '/user/memberships/orgs/acme': {
         body: { role: 'member', state: 'active' },
       },
     });
@@ -227,7 +227,7 @@ describe('administrableInstallations', () => {
           account: { login: 'acme', id: 7 },
         },
       ]),
-      '/orgs/acme/memberships/octocat': {
+      '/user/memberships/orgs/acme': {
         body: { role: 'admin', state: 'pending' },
       },
     });
@@ -244,7 +244,7 @@ describe('administrableInstallations', () => {
           account: { login: 'acme', id: 7 },
         },
       ]),
-      '/orgs/acme/memberships/octocat': { body: {}, status: 403 },
+      '/user/memberships/orgs/acme': { body: {}, status: 403 },
     });
 
     await expect(administrableInstallations(session)).resolves.toEqual([]);
@@ -286,6 +286,72 @@ describe('administrableInstallations', () => {
     ).toBe('2');
   });
 
+  test('refuses a next page link pointing at another origin', async () => {
+    // The Link header is response data and the next request carries the user's
+    // GitHub token, so following it off-origin would hand the token over.
+    const fetchMock = mockGitHub({
+      '/user/installations': {
+        body: {
+          installations: [
+            {
+              id: 1,
+              target_type: 'User',
+              account: { login: 'octocat', id: 1 },
+            },
+          ],
+        },
+        link: '<https://evil.example.com/user/installations?page=2>; rel="next"',
+      },
+    });
+
+    await expect(administrableInstallations(session)).rejects.toThrow(
+      /refusing to follow a next page link to https:\/\/evil\.example\.com/,
+    );
+
+    // The off-origin page must never have been requested.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  test('refuses a partial list rather than stopping at the page cap', async () => {
+    const fetchMock = mockGitHub({
+      '/user/installations': {
+        body: {
+          installations: [
+            {
+              id: 1,
+              target_type: 'User',
+              account: { login: 'octocat', id: 1 },
+            },
+          ],
+        },
+        // Always advertises another page, so the cap is reached.
+        link: '<https://api.github.com/user/installations?per_page=100&page=9>; rel="next"',
+      },
+    });
+
+    await expect(administrableInstallations(session)).rejects.toThrow(
+      /refusing a partial list/,
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(100);
+  });
+
+  test('excludes an installation of an unrecognised target type', async () => {
+    // Falling through to the personal branch would authorize it on the weaker
+    // of the two checks.
+    mockGitHub({
+      '/user/installations': installationsResponse([
+        {
+          id: 5,
+          target_type: 'Enterprise',
+          account: { login: 'octocat', id: 1 },
+        },
+      ]),
+    });
+
+    await expect(administrableInstallations(session)).resolves.toEqual([]);
+  });
+
   test('stops walking pages when there is no next link', async () => {
     const fetchMock = mockGitHub({
       '/user/installations': installationsResponse([
@@ -318,7 +384,7 @@ describe('administrableInstallations', () => {
           account: { login: 'acme', id: 7 },
         },
       ]),
-      '/orgs/acme/memberships/octocat': { body: {}, status: 403 },
+      '/user/memberships/orgs/acme': { body: {}, status: 403 },
     });
 
     await expect(administrableInstallations(session)).resolves.toEqual([]);
@@ -343,7 +409,7 @@ describe('administrableInstallations', () => {
           account: { login: 'acme', id: 7 },
         },
       ]),
-      '/orgs/acme/memberships/octocat': { body: {}, status: 404 },
+      '/user/memberships/orgs/acme': { body: {}, status: 404 },
     });
 
     await expect(administrableInstallations(session)).resolves.toEqual([]);

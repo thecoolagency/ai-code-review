@@ -94,11 +94,37 @@ export class GitHubError extends Error {
   }
 }
 
-/** The URL of the next page, from a Link header, or null at the last page. */
-const nextPage = (link: string | null): string | null => {
+/**
+ * The URL of the next page, from a Link header, or null at the last page.
+ *
+ * The header is response data, and the request that follows it carries the
+ * user's GitHub token. A next link pointing at another origin would send that
+ * token there, so anything off the configured API origin is refused rather
+ * than followed. api.github.com would not do this, but GITHUB_API_URL can
+ * point at an Enterprise host or a proxy.
+ */
+const nextPage = (link: string | null, base: string): string | null => {
   const match = link?.match(/<([^>]+)>;\s*rel="next"/);
 
-  return match ? match[1] : null;
+  if (!match) {
+    return null;
+  }
+
+  let next: URL;
+
+  try {
+    next = new URL(match[1]);
+  } catch {
+    throw new Error('GitHub sent a next page link that is not a URL');
+  }
+
+  if (next.origin !== new URL(base).origin) {
+    throw new Error(
+      `refusing to follow a next page link to ${next.origin}, which is not ${new URL(base).origin}`,
+    );
+  }
+
+  return next.toString();
 };
 
 /**
@@ -114,15 +140,22 @@ const githubJsonAllPages = async <T>(
   token: string,
   entries: (body: unknown) => T[],
 ): Promise<T[]> => {
+  const base = apiBase();
   const collected: T[] = [];
-  let url: string | null = `${apiBase()}${path}`;
+  let url: string | null = `${base}${path}`;
 
   // GitHub allows at most 100 per page, so this is 10,000 installations: far
   // past anything real, but bounded so a malformed Link cannot spin forever.
   for (let page = 0; url && page < 100; page += 1) {
     const response: Response = await githubFetch(url, token);
     collected.push(...entries(await response.json()));
-    url = nextPage(response.headers.get('link'));
+    url = nextPage(response.headers.get('link'), base);
+  }
+
+  // Stopping at the cap would hand back a partial list, and a missing
+  // installation reads as one the user may not configure. Refuse instead.
+  if (url) {
+    throw new Error(`more than 100 pages of ${path}; refusing a partial list`);
   }
 
   return collected;
@@ -267,11 +300,19 @@ export const administrableInstallations = async (
         return null;
       }
 
+      // Anything that is not one of the two known kinds is refused rather than
+      // treated as personal, which is the weaker of the two checks.
+      if (
+        installation.target_type !== 'Organization' &&
+        installation.target_type !== 'User'
+      ) {
+        return null;
+      }
+
       const entry: Installation = {
         id: installation.id,
         account: account.login,
-        targetType:
-          installation.target_type === 'Organization' ? 'Organization' : 'User',
+        targetType: installation.target_type,
       };
 
       if (entry.targetType === 'User') {
@@ -281,8 +322,13 @@ export const administrableInstallations = async (
       }
 
       try {
+        // Deliberately the endpoint that carries no username: it answers for
+        // whoever holds the token. Building a URL from the login stored in the
+        // session would check the wrong person if the user renamed and someone
+        // else took the old login while the session was still valid — the very
+        // reuse the personal branch above avoids by comparing ids.
         const membership = await githubJson<{ role: string; state: string }>(
-          `/orgs/${encodeURIComponent(account.login)}/memberships/${encodeURIComponent(session.login)}`,
+          `/user/memberships/orgs/${encodeURIComponent(account.login)}`,
           session.token,
         );
 
@@ -291,16 +337,23 @@ export const administrableInstallations = async (
           : null;
       } catch (error) {
         // No readable membership means no demonstrated admin rights, so the
-        // installation is excluded either way. But a 403 is an operator
-        // problem, not the customer's: reading an organization membership
-        // needs the "Members" (read) organization permission, and without it
-        // every organization would silently look unadministered. Say so,
-        // rather than letting it read as "you administer nothing".
-        if (error instanceof GitHubError && error.status === 403) {
+        // installation is excluded either way.
+        //
+        // A 404 is the ordinary "not a member" answer. Anything else means the
+        // question could not be asked, which is worth seeing: the most likely
+        // cause is the missing Members (read) permission, but SSO enforcement,
+        // a blocked App and rate limiting all land here too, so the message
+        // reports rather than concludes.
+        if (!(error instanceof GitHubError) || error.status !== 404) {
+          const status =
+            error instanceof GitHubError ? error.status : 'no response';
+
           console.error(
-            `cannot read ${account.login} membership: the App is missing the ` +
-              'Members (read) organization permission, so its organization ' +
-              'installations cannot be configured',
+            `could not read the caller's ${account.login} membership ` +
+              `(${status}), so it is treated as not administered. If this is ` +
+              'every organization, the App is probably missing the Members ' +
+              '(read) organization permission; it can also mean SSO ' +
+              'authorization, a blocked App, or rate limiting.',
           );
         }
 

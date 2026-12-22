@@ -289,6 +289,25 @@ describe('per-installation review options', () => {
 
     expect(mockCodeReview).not.toHaveBeenCalled();
   });
+
+  test('an emptied ignore list means nothing is ignored, not the default', async () => {
+    // The customer cleared the list. Treating the empty string as "unset"
+    // would quietly reinstate the deployment-wide IGNORE and skip the file.
+    process.env.IGNORE = 'src/example.ts';
+    mockedStore.getSettings.mockResolvedValue(
+      settings({ openaiApiKey: 'sk-customer', ignore: '' }),
+    );
+
+    mockAccessToken();
+    mockCompare();
+
+    await probot.receive({
+      name: 'pull_request',
+      payload: { ...payload, action: 'opened' },
+    } as any);
+
+    expect(mockCodeReview).toHaveBeenCalled();
+  });
 });
 
 describe('uninstalling', () => {
