@@ -114,7 +114,11 @@ export class GitHubError extends Error {
  * than followed. api.github.com would not do this, but GITHUB_API_URL can
  * point at an Enterprise host or a proxy.
  */
-const nextPage = (link: string | null, base: string): string | null => {
+const nextPage = (
+  link: string | null,
+  requestUrl: string,
+  base: string,
+): string | null => {
   const match = link?.match(/<([^>]+)>;\s*rel="next"/);
 
   if (!match) {
@@ -124,14 +128,15 @@ const nextPage = (link: string | null, base: string): string | null => {
   let next: URL;
 
   try {
-    // Resolved against the API base, because a relative target is valid in a
-    // Link header even though api.github.com sends absolute ones, and an
-    // Enterprise host or proxy in front of one may not. Resolving is safe
-    // here: a relative target resolves onto the base's own origin, and
-    // anything that resolves elsewhere — an absolute URL, or a
-    // scheme-relative //evil.example — still has to pass the origin check
-    // below.
-    next = new URL(match[1], base);
+    // Resolved against the URL this Link header came back from, which is the
+    // base RFC 3986 gives a relative reference. Resolving against the API root
+    // instead looks equivalent and is not: only a root-relative target
+    // survives it. "?page=2" resolves to the root carrying a page number, with
+    // the endpoint dropped, and "installations?page=2" replaces the root's
+    // last segment. Both land on the right origin, so the check below waves
+    // them through and the wrong URL is fetched — a silent wrong answer, where
+    // refusing the link was at least loud.
+    next = new URL(match[1], requestUrl);
   } catch {
     throw new Error('GitHub sent a next page link that is not a URL');
   }
@@ -167,7 +172,7 @@ const githubJsonAllPages = async <T>(
   for (let page = 0; url && page < 100; page += 1) {
     const response: Response = await githubFetch(url, token);
     collected.push(...entries(await response.json()));
-    url = nextPage(response.headers.get('link'), base);
+    url = nextPage(response.headers.get('link'), url, base);
   }
 
   // Stopping at the cap would hand back a partial list, and a missing

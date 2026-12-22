@@ -640,6 +640,43 @@ describe('GitHub Enterprise', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  test.each([
+    ['query-relative', '?per_page=100&page=2'],
+    ['path-relative', 'installations?per_page=100&page=2'],
+  ])('resolves a %s next page against the endpoint', async (_kind, target) => {
+    // Both of these were resolved against the API root one commit ago, which
+    // dropped or mangled the endpoint path and — because the result is still
+    // on the configured origin — sailed past the origin check to fetch the
+    // wrong URL. mockGitHub routes by exact pathname, so a mis-resolved link
+    // misses the route and the installation list comes back short.
+    const fetchMock = mockGitHub(
+      {
+        '/api/v3/user/installations': {
+          body: (url: URL) => ({
+            installations: [
+              {
+                id: url.searchParams.get('page') === '2' ? 2 : 1,
+                target_type: 'User',
+                account: { login: 'octocat', id: 1 },
+              },
+            ],
+          }),
+          link: (url) =>
+            url.searchParams.get('page')
+              ? undefined
+              : `<${target}>; rel="next"`,
+        },
+      },
+      GHE,
+    );
+
+    await expect(administrableInstallations(session)).resolves.toEqual([
+      { id: 1, account: 'octocat', targetType: 'User' },
+      { id: 2, account: 'octocat', targetType: 'User' },
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   test('still refuses a next page that leaves the Enterprise host', async () => {
     // The reason the origin check is pinned to the configured base rather than
     // to api.github.com: on Enterprise the token is for GHE, and a link to
