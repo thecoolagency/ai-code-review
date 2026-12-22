@@ -6,6 +6,7 @@ import {
   hasEncryptionKey,
   safeEqual,
 } from '../src/crypto';
+import { tamperField } from './tamper';
 
 const KEY = 'K'.repeat(43) + '='; // 32 bytes once base64-decoded
 const OTHER_KEY = 'Z'.repeat(43) + '=';
@@ -48,26 +49,13 @@ describe('crypto', () => {
     expect(() => decrypt(envelope)).toThrow();
   });
 
-  /**
-   * Alter one character in the middle of a base64url field. The *last*
-   * character of a field whose byte length is not a multiple of 3 carries
-   * bits that decoding discards, so changing it can leave the decoded bytes
-   * identical — which looks like a missing integrity check but is not one.
-   */
-  const tamper = (field: string): string => {
-    const at = Math.floor(field.length / 2);
-    const replacement = field[at] === 'A' ? 'B' : 'A';
-
-    return field.slice(0, at) + replacement + field.slice(at + 1);
-  };
-
   test('rejects a tampered ciphertext rather than returning garbage', () => {
     const [version, iv, tag, ciphertext] = encrypt(
       'sk-a-long-enough-secret-to-tamper-with',
     ).split('.');
 
     expect(() =>
-      decrypt([version, iv, tag, tamper(ciphertext)].join('.')),
+      decrypt([version, iv, tag, tamperField(ciphertext)].join('.')),
     ).toThrow();
   });
 
@@ -75,7 +63,7 @@ describe('crypto', () => {
     const [version, iv, tag, ciphertext] = encrypt('sk-secret').split('.');
 
     expect(() =>
-      decrypt([version, iv, tamper(tag), ciphertext].join('.')),
+      decrypt([version, iv, tamperField(tag), ciphertext].join('.')),
     ).toThrow();
   });
 
@@ -83,7 +71,7 @@ describe('crypto', () => {
     const [version, iv, tag, ciphertext] = encrypt('sk-secret').split('.');
 
     expect(() =>
-      decrypt([version, tamper(iv), tag, ciphertext].join('.')),
+      decrypt([version, tamperField(iv), tag, ciphertext].join('.')),
     ).toThrow();
   });
 

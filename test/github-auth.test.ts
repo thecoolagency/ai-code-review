@@ -6,6 +6,7 @@ import {
   stateMatches,
   type Session,
 } from '../src/github-auth';
+import { tamperEnvelope } from './tamper';
 
 const KEY = 'K'.repeat(43) + '=';
 
@@ -67,10 +68,7 @@ describe('session sealing', () => {
   });
 
   test('rejects a tampered cookie', () => {
-    const sealed = sealSession(session);
-    const tampered = sealed.slice(0, -1) + (sealed.endsWith('A') ? 'B' : 'A');
-
-    expect(openSession(tampered)).toBeNull();
+    expect(openSession(tamperEnvelope(sealSession(session)))).toBeNull();
   });
 
   test('rejects an expired session', () => {
