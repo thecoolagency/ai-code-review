@@ -333,6 +333,52 @@ describe('per-installation review options', () => {
     }
   });
 
+  test('matches a deployment ignore list pasted with Windows line endings', async () => {
+    // \r\n used to leave entries ending in \r, which match no repository path,
+    // so the list silently did nothing while looking correctly configured.
+    process.env.IGNORE = 'src/example.ts\r\nother.ts\r\n';
+    mockedStore.getSettings.mockResolvedValue(
+      settings({ openaiApiKey: 'sk-customer' }),
+    );
+
+    mockAccessToken();
+    mockCompare();
+
+    await probot.receive({
+      name: 'pull_request',
+      payload: { ...payload, action: 'opened' },
+    } as any);
+
+    expect(mockCodeReview).not.toHaveBeenCalled();
+  });
+
+  test('ignores a stored patch limit of zero instead of skipping everything', async () => {
+    // The column is an INTEGER so it cannot hold NaN, but a zero or negative
+    // reaching it out of band would compare as "every patch is too long".
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    try {
+      mockedStore.getSettings.mockResolvedValue(
+        settings({ openaiApiKey: 'sk-customer', maxPatchLength: 0 }),
+      );
+
+      mockAccessToken();
+      mockCompare();
+
+      await probot.receive({
+        name: 'pull_request',
+        payload: { ...payload, action: 'opened' },
+      } as any);
+
+      expect(mockCodeReview).toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('saved patch-size limit for installation'),
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   test("honours the installation's own ignore list over the deployment default", async () => {
     process.env.IGNORE = 'something-else.ts';
     mockedStore.getSettings.mockResolvedValue(

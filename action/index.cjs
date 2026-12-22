@@ -199002,28 +199002,41 @@ const settingsUrl = () => {
     return base ? `${base.replace(/\/$/, '')}/api/settings` : APP_PAGE;
 };
 /**
- * The configured patch-size limit, or Infinity for no limit.
+ * The patch-size limit a value asks for, or Infinity for no limit.
  *
- * Parsed rather than coerced: `+'banana'` is NaN, and every comparison with
- * NaN is false, so a typo in MAX_PATCH_LENGTH would not raise the limit but
- * remove it, sending patches of any size to the API. A value that is not a
- * positive number is ignored with a warning instead.
+ * Every source goes through here — the environment and the settings store
+ * alike. Parsed rather than coerced: `+'banana'` is NaN, and every comparison
+ * with NaN is false, so a bad value would not raise the limit but remove it,
+ * sending patches of any size to the API. Zero and negatives are refused for
+ * the mirror-image reason: they would silently skip every file.
  */
-const envMaxPatchLength = () => {
-    const raw = process.env.MAX_PATCH_LENGTH;
-    if (!raw) {
+const patchLimit = (raw, source) => {
+    if (raw === null || raw === undefined || raw === '') {
         return Infinity;
     }
     const parsed = Number(raw);
     if (!Number.isFinite(parsed) || parsed <= 0) {
-        console.warn(`MAX_PATCH_LENGTH is not a positive number, ignoring it: ${raw}`);
+        // Name the source: an operator reading this needs to know whether to fix
+        // a deployment variable or an installation's saved settings.
+        console.warn(`${source} is not a positive number, ignoring it: ${raw}`);
         return Infinity;
     }
     return parsed;
 };
-const envIgnoreList = () => (process.env.IGNORE || process.env.ignore || '')
-    .split('\n')
-    .filter((v) => v !== '');
+/**
+ * One path per line, trimmed, blanks dropped.
+ *
+ * Shared by the environment and the settings store so the two cannot drift.
+ * Splitting on /\r?\n/ and trimming matters for the environment in
+ * particular: a list pasted with Windows line endings used to yield entries
+ * ending in \r, which match no repository path, so the whole list silently
+ * did nothing while appearing to be set.
+ */
+const parseIgnoreList = (raw) => raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+const envIgnoreList = () => parseIgnoreList(process.env.IGNORE || process.env.ignore || '');
 /**
  * Whether the deployment-wide OPENAI_API_KEY may be used to serve an
  * installation.
@@ -199053,7 +199066,7 @@ const robot = (app) => {
      * one is never served by somebody else's.
      */
     const loadConfig = (context) => bot_awaiter(void 0, void 0, void 0, function* () {
-        var _a, _b, _c;
+        var _a, _b;
         const installationId = (_a = context.payload.installation) === null || _a === void 0 ? void 0 : _a.id;
         let stored = null;
         if (isConfigured() && installationId) {
@@ -199075,12 +199088,17 @@ const robot = (app) => {
         }
         return {
             chat: new chat_Chat(apiKey),
-            maxPatchLength: (_c = stored === null || stored === void 0 ? void 0 : stored.maxPatchLength) !== null && _c !== void 0 ? _c : envMaxPatchLength(),
+            // A stored limit is validated exactly like a configured one. The column
+            // is an INTEGER so it cannot hold NaN, but nothing stops a zero or a
+            // negative reaching it out of band, and either would skip every file.
+            maxPatchLength: (stored === null || stored === void 0 ? void 0 : stored.maxPatchLength) != null
+                ? patchLimit(stored.maxPatchLength, `the saved patch-size limit for installation ${installationId}`)
+                : patchLimit(process.env.MAX_PATCH_LENGTH, 'MAX_PATCH_LENGTH'),
             // Compare against null, not truthiness: a stored empty string means the
             // customer cleared the list and wants nothing ignored, which is not the
             // same as never having set one and inheriting the deployment's default.
             ignoreList: (stored === null || stored === void 0 ? void 0 : stored.ignore) != null
-                ? stored.ignore.split('\n').filter((v) => v !== '')
+                ? parseIgnoreList(stored.ignore)
                 : envIgnoreList(),
         };
     });
@@ -199134,7 +199152,7 @@ const robot = (app) => {
         'pull_request.ready_for_review',
         'pull_request.synchronize',
     ], (context) => bot_awaiter(void 0, void 0, void 0, function* () {
-        var _d;
+        var _c;
         const repo = context.repo();
         const pull_request = context.payload.pull_request;
         // Check the payload before spending a database round trip or a comment
@@ -199147,7 +199165,7 @@ const robot = (app) => {
         }
         const target_label = process.env.TARGET_LABEL;
         if (target_label &&
-            (!((_d = pull_request.labels) === null || _d === void 0 ? void 0 : _d.length) ||
+            (!((_c = pull_request.labels) === null || _c === void 0 ? void 0 : _c.length) ||
                 pull_request.labels.every((label) => label.name !== target_label))) {
             console.log('no target label attached');
             return 'no target label attached';
