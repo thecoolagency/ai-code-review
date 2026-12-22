@@ -37,13 +37,25 @@ const parseMaxPatchLength = (raw: string | undefined): number | null => {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
 };
 
+/**
+ * The ignore list to store, or null to leave it unset.
+ *
+ * An empty answer is not the same as no answer. The form always submits this
+ * field, so a submitted-but-empty value means the customer cleared the list and
+ * wants nothing ignored; storing null there would read as "never configured"
+ * and quietly reinstate the deployment-wide IGNORE. Null is reserved for the
+ * field being absent altogether.
+ */
 const normalizeIgnore = (raw: string | undefined): string | null => {
-  const lines = (raw ?? '')
+  if (raw === undefined) {
+    return null;
+  }
+
+  return raw
     .split('\n')
     .map((line) => line.trim())
-    .filter((line) => line !== '');
-
-  return lines.length ? lines.join('\n') : null;
+    .filter((line) => line !== '')
+    .join('\n');
 };
 
 /** Saves or removes the key and options for one installation. */

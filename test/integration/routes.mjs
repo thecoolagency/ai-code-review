@@ -163,6 +163,14 @@ assert.equal(row.max_patch_length, 10000);
 assert.equal(row.ignore_paths, 'package-lock.json\naction/index.cjs');
 ok.push('blank lines are stripped from the ignore list');
 
+// Clearing the field must store an empty override, not null: null reads as
+// "never configured" and brings the deployment-wide IGNORE back.
+r = await post('/api/settings/key', { installation_id: String(ADMIN_INSTALL), api_key: '', max_patch_length: '10000', ignore: '', action: 'save' });
+assert.equal(r.headers.get('location'), '/api/settings?notice=saved');
+const [cleared] = await raw`SELECT ignore_paths FROM installation_settings WHERE installation_id = ${ADMIN_INSTALL}`;
+assert.equal(cleared.ignore_paths, '', 'clearing the ignore list did not store an empty override');
+ok.push('clearing the ignore list stores an empty override, not null');
+
 const page2 = await (await get('/api/settings')).text();
 assert.match(page2, /Key set/);
 assert.ok(!page2.includes('customer-real-key'), 'the page echoed the stored key back!');
