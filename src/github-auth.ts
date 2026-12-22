@@ -1,4 +1,4 @@
-import { SESSION, decrypt, encrypt, safeEqual } from './crypto.js';
+import * as envelope from './crypto.js';
 
 /**
  * User-to-server OAuth for the settings page, and the authorization check
@@ -279,7 +279,7 @@ export const createSession = async (token: string): Promise<Session> => {
 };
 
 export const sealSession = (session: Session): string =>
-  encrypt(JSON.stringify(session), SESSION);
+  envelope.encrypt(JSON.stringify(session), envelope.SESSION);
 
 export const openSession = (sealed: string | undefined): Session | null => {
   if (!sealed) {
@@ -287,7 +287,9 @@ export const openSession = (sealed: string | undefined): Session | null => {
   }
 
   try {
-    const session = JSON.parse(decrypt(sealed, SESSION)) as Session;
+    const session = JSON.parse(
+      envelope.decrypt(sealed, envelope.SESSION),
+    ) as Session;
 
     if (
       typeof session.token !== 'string' ||
@@ -424,4 +426,4 @@ export const stateMatches = (
   fromCookie: string | undefined,
   fromQuery: string | undefined,
 ): boolean =>
-  Boolean(fromCookie && fromQuery && safeEqual(fromCookie, fromQuery));
+  Boolean(fromCookie && fromQuery && envelope.safeEqual(fromCookie, fromQuery));

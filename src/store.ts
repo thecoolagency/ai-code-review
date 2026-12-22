@@ -1,4 +1,4 @@
-import { decrypt, encrypt, installationKey } from './crypto.js';
+import * as envelope from './crypto.js';
 
 type Sql = import('postgres').Sql;
 
@@ -105,7 +105,10 @@ const toSettings = (
   row: Row,
 ): InstallationSettings => ({
   openaiApiKey: row.openai_api_key
-    ? decrypt(row.openai_api_key, installationKey(installationId))
+    ? envelope.decrypt(
+        row.openai_api_key,
+        envelope.installationKey(installationId),
+      )
     : null,
   maxPatchLength: row.max_patch_length,
   ignore: row.ignore_paths,
@@ -176,7 +179,10 @@ export const putApiKey = async (
   installationId: number,
   apiKey: string,
 ): Promise<void> => {
-  const encrypted = encrypt(apiKey, installationKey(installationId));
+  const encrypted = envelope.encrypt(
+    apiKey,
+    envelope.installationKey(installationId),
+  );
 
   await (await sql())`
     INSERT INTO installation_settings (installation_id, openai_api_key)

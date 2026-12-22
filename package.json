@@ -15,7 +15,7 @@
   "scripts": {
     "start": "node -r dotenv/config ./dist/index.js",
     "test": "jest",
-    "test:integration": "tsc && node test/integration/store.mjs && node test/integration/routes.mjs",
+    "test:integration": "tsc && node test/integration/bundle.mjs && node test/integration/store.mjs && node test/integration/routes.mjs",
     "typecheck": "tsc --noEmit",
     "build": "rm -rf dist && rollup -c rollup.config.cjs && ncc build src/github-action.cjs -o action",
     "generate-key": "node -e \"console.log(require('node:crypto').randomBytes(32).toString('base64'))\"",

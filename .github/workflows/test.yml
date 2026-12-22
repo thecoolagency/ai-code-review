@@ -67,3 +67,10 @@ jobs:
             echo "::error::action/ differs from a fresh build. Run 'npm run build' and commit the result."
             exit 1
           fi
+      - name: Check the bundle's crypto actually runs
+        # Matching a fresh build only proves the bundle is current, not that it
+        # works. ncc shipped a bundle whose encrypt(), safeEqual() and
+        # generateEncryptionKey() threw ReferenceError on names it emitted but
+        # never bound, and every test here passed because they all import from
+        # src/ instead. This executes the bundled code.
+        run: node test/integration/bundle.mjs

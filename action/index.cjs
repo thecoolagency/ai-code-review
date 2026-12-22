@@ -198783,7 +198783,7 @@ const hasEncryptionKey = () => {
     }
 };
 /** Generate a master key, for operators setting the App up. */
-const generateEncryptionKey = () => randomBytes(KEY_LENGTH).toString('base64');
+const generateEncryptionKey = () => nodeCrypto.randomBytes(KEY_LENGTH).toString('base64');
 /**
  * What an envelope is bound to.
  *
@@ -198792,11 +198792,11 @@ const generateEncryptionKey = () => randomBytes(KEY_LENGTH).toString('base64');
  * context keeps a session envelope from being accepted as a stored key, or
  * the other way round.
  */
-const crypto_installationKey = (installationId) => `installation:${installationId}:openai_api_key`;
+const installationKey = (installationId) => `installation:${installationId}:openai_api_key`;
 const SESSION = 'session';
-const crypto_encrypt = (plaintext, context) => {
-    const iv = randomBytes(IV_LENGTH);
-    const cipher = createCipheriv(ALGORITHM, masterKey(), iv);
+const encrypt = (plaintext, context) => {
+    const iv = nodeCrypto.randomBytes(IV_LENGTH);
+    const cipher = nodeCrypto.createCipheriv(ALGORITHM, masterKey(), iv);
     cipher.setAAD(Buffer.from(context, 'utf8'));
     const ciphertext = Buffer.concat([
         cipher.update(plaintext, 'utf8'),
@@ -198815,7 +198815,7 @@ const decrypt = (envelope, context) => {
         throw new Error('ciphertext is not a recognised envelope');
     }
     const [, iv, authTag, ciphertext] = parts;
-    const decipher = (0,external_node_crypto_.createDecipheriv)(ALGORITHM, masterKey(), Buffer.from(iv, 'base64url'));
+    const decipher = external_node_crypto_.createDecipheriv(ALGORITHM, masterKey(), Buffer.from(iv, 'base64url'));
     decipher.setAAD(Buffer.from(context, 'utf8'));
     decipher.setAuthTag(Buffer.from(authTag, 'base64url'));
     return Buffer.concat([
@@ -198833,10 +198833,10 @@ const safeEqual = (a, b) => {
     const left = Buffer.from(a, 'utf8');
     const right = Buffer.from(b, 'utf8');
     if (left.length !== right.length) {
-        timingSafeEqual(left, left);
+        nodeCrypto.timingSafeEqual(left, left);
         return false;
     }
-    return timingSafeEqual(left, right);
+    return nodeCrypto.timingSafeEqual(left, right);
 };
 
 ;// CONCATENATED MODULE: ./src/store.ts
@@ -198914,7 +198914,7 @@ const store_close = () => store_awaiter(void 0, void 0, void 0, function* () {
 // is the value an attacker who could move rows about would control.
 const toSettings = (installationId, row) => ({
     openaiApiKey: row.openai_api_key
-        ? decrypt(row.openai_api_key, crypto_installationKey(installationId))
+        ? decrypt(row.openai_api_key, installationKey(installationId))
         : null,
     maxPatchLength: row.max_patch_length,
     ignore: row.ignore_paths,
@@ -198963,7 +198963,7 @@ const getView = (installationId) => store_awaiter(void 0, void 0, void 0, functi
     };
 });
 const putApiKey = (installationId, apiKey) => store_awaiter(void 0, void 0, void 0, function* () {
-    const encrypted = encrypt(apiKey, installationKey(installationId));
+    const encrypted = envelope.encrypt(apiKey, envelope.installationKey(installationId));
     yield (yield sql()) `
     INSERT INTO installation_settings (installation_id, openai_api_key)
          VALUES (${installationId}, ${encrypted})
