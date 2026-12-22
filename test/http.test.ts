@@ -60,6 +60,14 @@ describe('readForm', () => {
     ).resolves.toEqual({});
   });
 
+  test('refuses a body that is itself an array', async () => {
+    // Object.entries(['42']) is [['0', '42']], so walking an array body would
+    // build a form of numeric keys rather than refusing it.
+    await expect(readForm(preparsed(['42', '43'] as never))).resolves.toEqual(
+      {},
+    );
+  });
+
   test('treats a body getter that throws as an empty form', async () => {
     // Vercel's req.body throws on a malformed payload. That is a bad request,
     // not a server fault, so it must not escape readForm.

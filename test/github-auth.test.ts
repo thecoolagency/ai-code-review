@@ -121,6 +121,24 @@ describe('session sealing', () => {
     expect(openSession(expired)).toBeNull();
   });
 
+  test('rejects a session whose expiry is not a finite number', () => {
+    // typeof NaN === 'number' and NaN <= Date.now() is false, so a NaN expiry
+    // would read as "not yet expired" and the session would never time out.
+    // Sealed here deliberately, since the check must not rely on JSON being
+    // unable to carry NaN.
+    for (const expiresAt of [NaN, Infinity, -Infinity]) {
+      const sealed = sealSession({ ...session, expiresAt });
+
+      expect(openSession(sealed)).toBeNull();
+    }
+  });
+
+  test('rejects a session whose expiry is exactly now', () => {
+    const sealed = sealSession({ ...session, expiresAt: Date.now() });
+
+    expect(openSession(sealed)).toBeNull();
+  });
+
   test('rejects a session sealed under a different master key', () => {
     const sealed = sealSession(session);
     process.env.ENCRYPTION_KEY = 'Z'.repeat(43) + '=';

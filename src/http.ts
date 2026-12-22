@@ -114,6 +114,14 @@ const preparsedBody = (
     return undefined;
   }
 
+  // An array is a decoded body, just not one that can be a form. Refuse it
+  // here rather than letting it fall through to the stream read, which the
+  // host has already consumed: Object.entries(['a']) yields [['0', 'a']], so
+  // walking it would invent a form of numeric keys.
+  if (Array.isArray(body)) {
+    return {};
+  }
+
   // Already decoded into fields.
   if (typeof body === 'object' && !Buffer.isBuffer(body)) {
     const form: Record<string, string> = {};

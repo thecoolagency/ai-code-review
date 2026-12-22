@@ -261,9 +261,14 @@ export const openSession = (sealed: string | undefined): Session | null => {
     if (
       typeof session.token !== 'string' ||
       typeof session.login !== 'string' ||
-      typeof session.userId !== 'number' ||
-      typeof session.expiresAt !== 'number' ||
-      session.expiresAt < Date.now()
+      !Number.isInteger(session.userId) ||
+      // Number.isFinite, not typeof: NaN is a number, and every comparison
+      // with NaN is false, so a NaN expiry would read as "not yet expired"
+      // and never time out. AES-GCM and JSON both make that unreachable
+      // today — JSON.parse cannot produce NaN — but the expiry check should
+      // not depend on those two facts to be sound.
+      !Number.isFinite(session.expiresAt) ||
+      session.expiresAt <= Date.now()
     ) {
       return null;
     }
