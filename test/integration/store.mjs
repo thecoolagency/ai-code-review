@@ -77,6 +77,23 @@ const [{ count }] = await raw`SELECT count(*)::int FROM installation_settings WH
 assert.equal(count, 0, 'row survived uninstall');
 ok.push('uninstall deletes the row');
 
+// Concurrent first use must build one client, not one per caller. Close
+// first so the next call really is a cold start, then fire several at once
+// and count what the server sees.
+await store.close();
+const appName = 'codereview-race-probe';
+const before = await raw`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database()`;
+await Promise.all(
+  Array.from({ length: 8 }, () => store.getSettings(ID).catch(() => null)),
+);
+const after = await raw`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database()`;
+const opened = after[0].n - before[0].n;
+assert.ok(
+  opened <= 1,
+  `concurrent cold start opened ${opened} connections, expected at most 1 (${appName})`,
+);
+ok.push('concurrent first use opens a single connection');
+
 await raw.end();
 await store.close();
 console.log(ok.map((line) => `  PASS  ${line}`).join('\n'));

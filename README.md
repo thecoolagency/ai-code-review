@@ -79,6 +79,12 @@ Which key an installation is served, in order:
 2. `OPENAI_API_KEY`, if no store is configured or `ALLOW_SHARED_KEY=true`;
 3. otherwise nothing — the bot comments once with a link to the settings page.
 
+> **Upgrading:** earlier versions also read an `OPENAI_API_KEY` repository
+> *Actions variable* as a fallback. That path is gone — a repository variable
+> is readable by anyone who can open the repository's settings, which is the
+> wrong place for a credential. Installations that relied on it must set their
+> key on the settings page instead.
+
 ### Setting it up
 
 1. Create a Postgres database and apply the schema:

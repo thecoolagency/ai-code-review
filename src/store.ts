@@ -27,6 +27,7 @@ type Row = {
 };
 
 let client: Sql | null = null;
+let connecting: Promise<Sql> | null = null;
 
 export const isConfigured = (): boolean => Boolean(process.env.DATABASE_URL);
 
@@ -44,29 +45,50 @@ const sql = async (): Promise<Sql> => {
     throw new Error('DATABASE_URL is not set');
   }
 
-  if (!client) {
-    const { default: postgres } = await import('postgres');
+  if (client) {
+    return client;
+  }
 
-    client = postgres(url, {
-      // One connection per function instance. Point DATABASE_URL at the
-      // provider's pooled endpoint (pgbouncer) rather than raising this:
-      // serverless scales by instance count, so a per-instance pool just
-      // multiplies the connections the database has to hold open.
-      max: 1,
-      idle_timeout: 20,
-      connect_timeout: 10,
-      // Prepared statements are not supported through most poolers in
-      // transaction mode.
-      prepare: false,
-      onnotice: () => {},
+  // Cache the in-flight import, not just its result. Two requests arriving
+  // together would both see a null client, both await the import, and both
+  // construct a client; one would then be overwritten and leak its
+  // connection, which is exactly what max: 1 is meant to prevent.
+  if (!connecting) {
+    connecting = import('postgres').then(({ default: postgres }) => {
+      const created = postgres(url, {
+        // One connection per function instance. Point DATABASE_URL at the
+        // provider's pooled endpoint (pgbouncer) rather than raising this:
+        // serverless scales by instance count, so a per-instance pool just
+        // multiplies the connections the database has to hold open.
+        max: 1,
+        idle_timeout: 20,
+        connect_timeout: 10,
+        // Prepared statements are not supported through most poolers in
+        // transaction mode.
+        prepare: false,
+        onnotice: () => {},
+      });
+
+      client = created;
+
+      return created;
+    });
+
+    // A failed import must not be cached, or the process can never connect.
+    connecting.catch(() => {
+      connecting = null;
     });
   }
 
-  return client;
+  return connecting;
 };
 
 /** Close the pool. For tests and graceful shutdown. */
 export const close = async (): Promise<void> => {
+  // Clear the cached promise as well, or the next call would hand back the
+  // client this one just closed.
+  connecting = null;
+
   if (client) {
     const closing = client;
     client = null;

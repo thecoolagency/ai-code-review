@@ -163,6 +163,13 @@ const githubJsonAllPages = async <T>(
 
 const githubFetch = async (url: string, token: string): Promise<Response> => {
   const response = await fetch(url, {
+    // Never follow a redirect while carrying the user's token. nextPage()
+    // refuses a pagination link that points off the API origin, but fetch
+    // follows redirects on its own by default, which is the same leak by
+    // another route: a 302 from the API host would forward this
+    // Authorization header to wherever it pointed. No GitHub REST endpoint
+    // used here redirects, so treat one as a fault rather than following it.
+    redirect: 'error',
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: 'application/vnd.github+json',

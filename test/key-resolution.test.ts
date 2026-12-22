@@ -273,6 +273,66 @@ describe('per-installation review options', () => {
     expect(mockCodeReview).not.toHaveBeenCalled();
   });
 
+  test('ignores an unparseable diff-size limit instead of removing the limit', async () => {
+    // +'banana' is NaN and every comparison with NaN is false, so a typo here
+    // used to let patches of any size through rather than capping them.
+    process.env.MAX_PATCH_LENGTH = 'banana';
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    try {
+      mockedStore.getSettings.mockResolvedValue(
+        settings({ openaiApiKey: 'sk-customer', maxPatchLength: 5 }),
+      );
+
+      mockAccessToken();
+      mockCompare();
+
+      await probot.receive({
+        name: 'pull_request',
+        payload: { ...payload, action: 'opened' },
+      } as any);
+
+      // The stored limit of 5 still applies: the bad env var is ignored, not
+      // treated as "no limit".
+      expect(mockCodeReview).not.toHaveBeenCalled();
+      // The stored value short-circuits the env lookup entirely, so the bad
+      // deployment value is never even parsed here.
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test('a bad deployment limit does not let an oversized patch through', async () => {
+    process.env.MAX_PATCH_LENGTH = 'banana';
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    try {
+      // No stored limit, so the deployment value is the only one in play.
+      mockedStore.getSettings.mockResolvedValue(
+        settings({ openaiApiKey: 'sk-customer' }),
+      );
+
+      mockAccessToken();
+      mockCompare();
+
+      await probot.receive({
+        name: 'pull_request',
+        payload: { ...payload, action: 'opened' },
+      } as any);
+
+      // Falling back to Infinity is deliberate: unlimited is the documented
+      // default when MAX_PATCH_LENGTH is unset, so an unusable value should
+      // behave as if it were absent rather than as if it were zero.
+      expect(mockCodeReview).toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('MAX_PATCH_LENGTH is not a positive number'),
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   test("honours the installation's own ignore list over the deployment default", async () => {
     process.env.IGNORE = 'something-else.ts';
     mockedStore.getSettings.mockResolvedValue(

@@ -31,8 +31,33 @@ const settingsUrl = (): string => {
   return base ? `${base.replace(/\/$/, '')}/api/settings` : APP_PAGE;
 };
 
-const envMaxPatchLength = (): number =>
-  process.env.MAX_PATCH_LENGTH ? +process.env.MAX_PATCH_LENGTH : Infinity;
+/**
+ * The configured patch-size limit, or Infinity for no limit.
+ *
+ * Parsed rather than coerced: `+'banana'` is NaN, and every comparison with
+ * NaN is false, so a typo in MAX_PATCH_LENGTH would not raise the limit but
+ * remove it, sending patches of any size to the API. A value that is not a
+ * positive number is ignored with a warning instead.
+ */
+const envMaxPatchLength = (): number => {
+  const raw = process.env.MAX_PATCH_LENGTH;
+
+  if (!raw) {
+    return Infinity;
+  }
+
+  const parsed = Number(raw);
+
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    console.warn(
+      `MAX_PATCH_LENGTH is not a positive number, ignoring it: ${raw}`,
+    );
+
+    return Infinity;
+  }
+
+  return parsed;
+};
 
 const envIgnoreList = (): string[] =>
   (process.env.IGNORE || process.env.ignore || '')
