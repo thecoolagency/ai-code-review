@@ -200,6 +200,10 @@ export const exchangeCode = async (
 ): Promise<string> => {
   const response = await fetch(`${serverBase()}/login/oauth/access_token`, {
     method: 'POST',
+    // As in githubFetch, and for a stronger reason: this body carries the
+    // App's own client secret, not one user's token. Following a redirect
+    // would resend it to wherever the redirect pointed.
+    redirect: 'error',
     headers: {
       Accept: 'application/json',
       'Content-Type': 'application/json',
@@ -262,11 +266,12 @@ export const openSession = (sealed: string | undefined): Session | null => {
       typeof session.token !== 'string' ||
       typeof session.login !== 'string' ||
       !Number.isInteger(session.userId) ||
-      // Number.isFinite, not typeof: NaN is a number, and every comparison
-      // with NaN is false, so a NaN expiry would read as "not yet expired"
-      // and never time out. AES-GCM and JSON both make that unreachable
-      // today — JSON.parse cannot produce NaN — but the expiry check should
-      // not depend on those two facts to be sound.
+      // Number.isFinite, not typeof: Infinity is a number and is never less
+      // than any clock reading, so an infinite expiry would read as "not yet
+      // expired" for good. This is reachable, not theoretical — 1e999 is
+      // valid JSON and JSON.parse returns Infinity for it — so a payload
+      // carrying that number would have produced a session that never times
+      // out. NaN cannot arrive this way, but is refused by the same check.
       !Number.isFinite(session.expiresAt) ||
       session.expiresAt <= Date.now()
     ) {

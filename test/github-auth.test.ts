@@ -6,6 +6,7 @@ import {
   stateMatches,
   type Session,
 } from '../src/github-auth';
+import { encrypt } from '../src/crypto';
 import { tamperEnvelope } from './tamper';
 
 const KEY = 'K'.repeat(43) + '=';
@@ -175,17 +176,27 @@ describe('session sealing', () => {
     expect(openSession(expired)).toBeNull();
   });
 
-  test('rejects a session whose expiry did not survive serialisation', () => {
-    // JSON has no NaN or Infinity literals, so JSON.stringify writes null for
-    // all three and JSON.parse can never hand back a non-finite number. This
-    // therefore covers what the wire can actually carry — null — and not the
-    // Number.isFinite branch, which no sealed session can reach. That branch
-    // is deliberate defence in depth and is not exercisable from here; a test
-    // claiming otherwise would only look like it covered it.
+  test('rejects an expiry that JSON.stringify could not carry', () => {
+    // JSON.stringify writes null for all three, so this covers the null case.
     for (const expiresAt of [NaN, Infinity, -Infinity]) {
       expect(JSON.parse(JSON.stringify({ expiresAt })).expiresAt).toBeNull();
       expect(openSession(sealSession({ ...session, expiresAt }))).toBeNull();
     }
+  });
+
+  test('rejects a sealed expiry of 1e999, which JSON.parse makes Infinity', () => {
+    // Sealed by hand rather than through sealSession, because JSON.stringify
+    // cannot emit this: 1e999 is valid JSON and JSON.parse returns Infinity,
+    // which is a number and is never <= any clock reading. A payload carrying
+    // it therefore used to open as a session that never expires. This is the
+    // reachable case, so it is sealed with the real master key and goes
+    // through the real decrypt path.
+    const sealed = encrypt(
+      `{"token":"gho_token","login":"octocat","userId":1,"expiresAt":1e999}`,
+    );
+
+    expect(JSON.parse('{"e":1e999}').e).toBe(Infinity);
+    expect(openSession(sealed)).toBeNull();
   });
 
   test('treats an expiry of exactly now as expired', () => {
