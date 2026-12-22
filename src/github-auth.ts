@@ -11,6 +11,17 @@ import { SESSION, decrypt, encrypt, safeEqual } from './crypto.js';
 
 const USER_AGENT = 'codereview-ai-tca';
 
+/**
+ * How long to wait on GitHub before giving up.
+ *
+ * fetch has no timeout of its own, so without this a slow or unresponsive
+ * GitHub — or a GitHub Enterprise host behind a wedged proxy — holds a
+ * settings request open until something upstream kills it. The settings page
+ * makes one of these per installation, so an unbounded wait is the difference
+ * between a page that errors and a page that never answers.
+ */
+const REQUEST_TIMEOUT_MS = 10_000;
+
 const trimSlash = (value: string): string => value.replace(/\/$/, '');
 
 /**
@@ -170,6 +181,7 @@ const githubFetch = async (url: string, token: string): Promise<Response> => {
     // Authorization header to wherever it pointed. No GitHub REST endpoint
     // used here redirects, so treat one as a fault rather than following it.
     redirect: 'error',
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: 'application/vnd.github+json',
@@ -204,6 +216,9 @@ export const exchangeCode = async (
     // App's own client secret, not one user's token. Following a redirect
     // would resend it to wherever the redirect pointed.
     redirect: 'error',
+    // Not retried on timeout: a token exchange that timed out may already
+    // have been processed, and an OAuth code is single-use.
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     headers: {
       Accept: 'application/json',
       'Content-Type': 'application/json',

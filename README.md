@@ -60,7 +60,7 @@ installation's own settings take precedence over `MAX_PATCH_LENGTH` and
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `APP_ID`, `PRIVATE_KEY`, `WEBHOOK_SECRET`  | The GitHub App's own credentials, read by Probot.                                                                                                                                          |
 | `DATABASE_URL`                             | Postgres holding per-installation settings. Setting this puts the deployment in multi-tenant mode. Use the provider's **pooled** connection string.                                        |
-| `ENCRYPTION_KEY`                           | 32 random bytes, base64. Encrypts stored API keys and the session cookie. Generate with `npm run generate-key`.                                                                            |
+| `ENCRYPTION_KEY`                           | 32 random bytes, base64. Encrypts stored API keys and the session cookie. Generate with `npm run generate-key`. **Back this up — see below.**                                              |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | The App's OAuth credentials, for signing in to the settings page.                                                                                                                          |
 | `APP_BASE_URL`                             | The deployment's public origin, e.g. `https://example.vercel.app`. Used to build the OAuth redirect and to link to the settings page from comments. Inferred from `VERCEL_URL` when unset. |
 | `OPENAI_API_KEY`                           | A single shared key. **See the warning below.**                                                                                                                                            |
@@ -79,6 +79,24 @@ Which key an installation is served, in order:
 2. `OPENAI_API_KEY`, if no store is configured or `ALLOW_SHARED_KEY=true`;
 3. otherwise nothing — the bot comments once with a link to the settings page.
 
+One key serves one installation. An organization installation has a single
+key, used for every repository that installation covers; there is no
+per-repository key.
+
+> **`ENCRYPTION_KEY` is durable secret material — keep a backup.** It is not
+> derived from anything and is not recoverable. Lose it, or change it, and
+> every stored key becomes undecryptable and every signed-in session is
+> invalidated: customers are signed out and must re-enter their API keys on the
+> settings page. There is no key-version or multi-key rotation path, so
+> rotating it is a deliberate reset, not a routine operation. The App fails
+> closed rather than reviewing with the wrong key, so the visible symptom is
+> reviews stopping, not reviews going to the wrong account.
+
+A stored key is deleted when the App receives GitHub's uninstall event for that
+installation. GitHub retries a failed delivery, but a key is not guaranteed to
+be removed the instant someone uninstalls: if the deployment or the database is
+unreachable for every retry, the row survives until something deletes it.
+
 > **Upgrading:** earlier versions also read an `OPENAI_API_KEY` repository
 > *Actions variable* as a fallback. That path is gone — a repository variable
 > is readable by anyone who can open the repository's settings, which is the
@@ -92,13 +110,15 @@ Which key an installation is served, in order:
    ```sh
    psql "$DIRECT_DATABASE_URL" -f db/migrations/001_installation_settings.sql
    ```
-   Most providers hand out two connection strings, and they are not
-   interchangeable. A pooler in transaction mode refuses or silently mishandles
-   the `CREATE TABLE` and `CREATE INDEX` statements this migration contains, so
-   running it against the pooled string is the step most likely to fail. The
-   pooled string is what the running App wants; the direct one is what
-   migrations want. On Neon the direct host omits `-pooler`; on Supabase the
-   direct string is port 5432 rather than the pooler's 6543.
+   Most providers hand out two connection strings and document the direct one
+   for migrations: a transaction-mode pooler does not hold session state
+   between statements, which breaks the advisory locks and prepared statements
+   migration tools rely on. This particular migration is a single
+   `CREATE TABLE IF NOT EXISTS`, so it will probably survive the pooled string
+   too — but the direct string is the one to reach for as the schema grows, and
+   costs nothing to use now. The pooled string is what the running App wants.
+   On Neon the direct host omits `-pooler`; on Supabase the direct string is
+   port 5432 rather than the pooler's 6543.
 2. Set the variables above on the deployment, with `DATABASE_URL` set to the
    **pooled** string.
 3. In the App's settings on GitHub, add `<APP_BASE_URL>/api/auth/callback` as

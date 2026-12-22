@@ -50,11 +50,30 @@ const mockCompare = (response: object = compareResponse) =>
     .get('/repos/hiimbex/testing-things/compare/base-sha...head-sha')
     .reply(200, response);
 
+/** Put a variable back as it was found, absent included. */
+const restoreEnv = (name: string, value: string | undefined): void => {
+  if (value === undefined) {
+    delete process.env[name];
+  } else {
+    process.env[name] = value;
+  }
+};
+
 describe('code review bot', () => {
   let probot: Probot;
+  let realDatabaseUrl: string | undefined;
 
   beforeEach(() => {
     nock.disableNetConnect();
+
+    // These cases cover single-tenant behaviour, where OPENAI_API_KEY is the
+    // key a review uses. An ambient DATABASE_URL puts the bot in multi-tenant
+    // mode, where the shared key is refused on purpose, so anyone who had one
+    // exported — which is everyone who has just run the integration checks —
+    // saw four failures here for a reason unrelated to the code.
+    realDatabaseUrl = process.env.DATABASE_URL;
+    delete process.env.DATABASE_URL;
+
     process.env.OPENAI_API_KEY = 'test-key';
     delete process.env.TARGET_LABEL;
     delete process.env.IGNORE;
@@ -79,6 +98,7 @@ describe('code review bot', () => {
     delete process.env.OPENAI_API_KEY;
     delete process.env.TARGET_LABEL;
     delete process.env.IGNORE;
+    restoreEnv('DATABASE_URL', realDatabaseUrl);
   });
 
   test('posts a review comment for a changed file on pull_request.opened', async () => {

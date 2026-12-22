@@ -5,7 +5,9 @@
 -- lives in the ENCRYPTION_KEY environment variable so that a database dump on
 -- its own does not reveal customer credentials.
 --
--- Apply with: psql "$DATABASE_URL" -f db/migrations/001_installation_settings.sql
+-- Apply over the provider's direct (session-mode) connection string, not the
+-- pooled one the running App uses:
+--   psql "$DIRECT_DATABASE_URL" -f db/migrations/001_installation_settings.sql
 
 CREATE TABLE IF NOT EXISTS installation_settings (
   -- GitHub installation ids are numeric and outgrow INTEGER.
