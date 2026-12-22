@@ -1,4 +1,9 @@
-import * as nodeCrypto from 'node:crypto';
+import {
+  createCipheriv,
+  createDecipheriv,
+  randomBytes,
+  timingSafeEqual,
+} from 'node:crypto';
 
 /**
  * Envelope encryption for customer API keys.
@@ -66,7 +71,7 @@ export const hasEncryptionKey = (): boolean => {
 
 /** Generate a master key, for operators setting the App up. */
 export const generateEncryptionKey = (): string =>
-  nodeCrypto.randomBytes(KEY_LENGTH).toString('base64');
+  randomBytes(KEY_LENGTH).toString('base64');
 
 /**
  * What an envelope is bound to.
@@ -82,8 +87,8 @@ export const installationKey = (installationId: number | string): string =>
 export const SESSION = 'session';
 
 export const encrypt = (plaintext: string, context: string): string => {
-  const iv = nodeCrypto.randomBytes(IV_LENGTH);
-  const cipher = nodeCrypto.createCipheriv(ALGORITHM, masterKey(), iv);
+  const iv = randomBytes(IV_LENGTH);
+  const cipher = createCipheriv(ALGORITHM, masterKey(), iv);
 
   cipher.setAAD(Buffer.from(context, 'utf8'));
 
@@ -108,7 +113,7 @@ export const decrypt = (envelope: string, context: string): string => {
   }
 
   const [, iv, authTag, ciphertext] = parts;
-  const decipher = nodeCrypto.createDecipheriv(
+  const decipher = createDecipheriv(
     ALGORITHM,
     masterKey(),
     Buffer.from(iv, 'base64url'),
@@ -134,9 +139,9 @@ export const safeEqual = (a: string, b: string): boolean => {
   const right = Buffer.from(b, 'utf8');
 
   if (left.length !== right.length) {
-    nodeCrypto.timingSafeEqual(left, left);
+    timingSafeEqual(left, left);
     return false;
   }
 
-  return nodeCrypto.timingSafeEqual(left, right);
+  return timingSafeEqual(left, right);
 };

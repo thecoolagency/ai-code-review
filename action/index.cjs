@@ -198783,7 +198783,7 @@ const hasEncryptionKey = () => {
     }
 };
 /** Generate a master key, for operators setting the App up. */
-const generateEncryptionKey = () => nodeCrypto.randomBytes(KEY_LENGTH).toString('base64');
+const generateEncryptionKey = () => randomBytes(KEY_LENGTH).toString('base64');
 /**
  * What an envelope is bound to.
  *
@@ -198795,8 +198795,8 @@ const generateEncryptionKey = () => nodeCrypto.randomBytes(KEY_LENGTH).toString(
 const installationKey = (installationId) => `installation:${installationId}:openai_api_key`;
 const SESSION = 'session';
 const encrypt = (plaintext, context) => {
-    const iv = nodeCrypto.randomBytes(IV_LENGTH);
-    const cipher = nodeCrypto.createCipheriv(ALGORITHM, masterKey(), iv);
+    const iv = randomBytes(IV_LENGTH);
+    const cipher = createCipheriv(ALGORITHM, masterKey(), iv);
     cipher.setAAD(Buffer.from(context, 'utf8'));
     const ciphertext = Buffer.concat([
         cipher.update(plaintext, 'utf8'),
@@ -198815,7 +198815,7 @@ const decrypt = (envelope, context) => {
         throw new Error('ciphertext is not a recognised envelope');
     }
     const [, iv, authTag, ciphertext] = parts;
-    const decipher = external_node_crypto_.createDecipheriv(ALGORITHM, masterKey(), Buffer.from(iv, 'base64url'));
+    const decipher = (0,external_node_crypto_.createDecipheriv)(ALGORITHM, masterKey(), Buffer.from(iv, 'base64url'));
     decipher.setAAD(Buffer.from(context, 'utf8'));
     decipher.setAuthTag(Buffer.from(authTag, 'base64url'));
     return Buffer.concat([
@@ -198833,10 +198833,10 @@ const safeEqual = (a, b) => {
     const left = Buffer.from(a, 'utf8');
     const right = Buffer.from(b, 'utf8');
     if (left.length !== right.length) {
-        nodeCrypto.timingSafeEqual(left, left);
+        timingSafeEqual(left, left);
         return false;
     }
-    return nodeCrypto.timingSafeEqual(left, right);
+    return timingSafeEqual(left, right);
 };
 
 ;// CONCATENATED MODULE: ./src/store.ts
