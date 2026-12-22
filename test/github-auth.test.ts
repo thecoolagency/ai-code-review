@@ -24,17 +24,37 @@ const makeSession = (): Session => ({
 
 let session: Session;
 const realFetch = global.fetch;
+const realEncryptionKey = process.env.ENCRYPTION_KEY;
 
 beforeEach(() => {
   session = makeSession();
 });
 
 afterEach(() => {
-  // Leave the global as it was found, so one suite cannot affect another.
+  // Leave the globals as they were found, so one suite cannot affect another.
+  // ENCRYPTION_KEY matters as much as fetch: a test here sets it to a second
+  // master key, and leaving that behind makes later suites order-dependent.
   global.fetch = realFetch;
+
+  if (realEncryptionKey === undefined) {
+    delete process.env.ENCRYPTION_KEY;
+  } else {
+    process.env.ENCRYPTION_KEY = realEncryptionKey;
+  }
+
+  jest.restoreAllMocks();
 });
 
 type Route = {
+  /**
+   * The JSON to answer with. As a function it is given the request URL, so one
+   * route can return different records per page — which is what proves a page
+   * walk accumulates each body rather than merely re-requesting.
+   *
+   * Typed as plain `unknown`: a union with `unknown` collapses to `unknown`,
+   * so spelling the function arm here would buy no inference and only look
+   * like it did. Callers passing a function annotate its parameter.
+   */
   body: unknown;
   status?: number;
   /**
@@ -45,14 +65,25 @@ type Route = {
   link?: string | ((url: URL) => string | undefined);
 };
 
+/** Every request must go here, and nowhere else. */
+const API_ORIGIN = 'https://api.github.com';
+
 /**
  * Stand in for GitHub. Routes are keyed by exact pathname — not by substring,
- * which would also match a login that happens to appear in a query string, and
- * would let a wrong API base or a malformed path pass unnoticed.
+ * which would also match a login that happens to appear in a query string.
+ *
+ * The origin is asserted separately. Keying on the pathname catches a
+ * malformed path but says nothing about where the request went, so without
+ * this a call to another host with the right path would match a route and
+ * pass: exactly the regression that matters, since GITHUB_API_URL is
+ * configurable and a pagination link could name any host.
  */
 const mockGitHub = (routes: Record<string, Route>) => {
   const fetchMock = jest.fn(async (url: string | URL, init?: RequestInit) => {
     const parsed = new URL(typeof url === 'string' ? url : url.toString());
+
+    expect(parsed.origin).toBe(API_ORIGIN);
+
     const route = routes[parsed.pathname];
 
     if (!route) {
@@ -82,7 +113,10 @@ const mockGitHub = (routes: Record<string, Route>) => {
       ok: status >= 200 && status < 300,
       status,
       headers,
-      json: async () => route.body,
+      json: async () =>
+        typeof route.body === 'function'
+          ? (route.body as (url: URL) => unknown)(parsed)
+          : route.body,
     };
   });
 
@@ -274,15 +308,24 @@ describe('administrableInstallations', () => {
     // those" rather than a truncated list.
     const fetchMock = mockGitHub({
       '/user/installations': {
-        body: {
+        // Distinct records per page. Returning the same record twice would
+        // also produce two entries, so it could not tell "accumulated both
+        // bodies" apart from "parsed page one twice".
+        body: (url: URL) => ({
           installations: [
-            {
-              id: 1,
-              target_type: 'User',
-              account: { login: 'octocat', id: 1 },
-            },
+            url.searchParams.get('page') === '2'
+              ? {
+                  id: 2,
+                  target_type: 'User',
+                  account: { login: 'octocat', id: 1 },
+                }
+              : {
+                  id: 1,
+                  target_type: 'User',
+                  account: { login: 'octocat', id: 1 },
+                },
           ],
-        },
+        }),
         // Advertise a second page only on the first request, so the walk ends.
         link: (url) =>
           url.searchParams.get('page')
@@ -291,11 +334,10 @@ describe('administrableInstallations', () => {
       },
     });
 
-    // The second page is the same pathname, so answer it without a Link to end
-    // the walk, and confirm both pages were requested.
+    // Both pages' installations must be present, in order.
     await expect(administrableInstallations(session)).resolves.toEqual([
       { id: 1, account: 'octocat', targetType: 'User' },
-      { id: 1, account: 'octocat', targetType: 'User' },
+      { id: 2, account: 'octocat', targetType: 'User' },
     ]);
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
