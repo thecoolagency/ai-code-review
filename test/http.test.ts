@@ -60,12 +60,25 @@ describe('readForm', () => {
     ).resolves.toEqual({});
   });
 
+  test('drops a repeated field on the streamed path too', async () => {
+    // The same body expressed the way a raw form carries it. Taking the last
+    // value here while dropping the array above would make one body mean two
+    // different things depending on whether the host pre-parsed it.
+    await expect(
+      readForm(streamed('installation_id=42&installation_id=43&api_key=sk-x')),
+    ).resolves.toEqual({ api_key: 'sk-x' });
+  });
+
+  test('drops a repeated field handed over as raw text', async () => {
+    await expect(
+      readForm(preparsed('installation_id=42&installation_id=43')),
+    ).resolves.toEqual({});
+  });
+
   test('refuses a body that is itself an array', async () => {
     // Object.entries(['42']) is [['0', '42']], so walking an array body would
     // build a form of numeric keys rather than refusing it.
-    await expect(readForm(preparsed(['42', '43'] as never))).resolves.toEqual(
-      {},
-    );
+    await expect(readForm(preparsed(['42', '43']))).resolves.toEqual({});
   });
 
   test('treats a body getter that throws as an empty form', async () => {

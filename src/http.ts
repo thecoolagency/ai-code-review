@@ -153,11 +153,26 @@ const preparsedBody = (
   return undefined;
 };
 
+/**
+ * Collapse parsed query pairs into fields, dropping any name that appears more
+ * than once.
+ *
+ * A repeated name is ambiguous, and silently taking the last would disagree
+ * with the host-parsed path, which drops an array outright: the same body
+ * would mean different things depending on whether the platform pre-parsed it.
+ * Dropping is the safer of the two to make uniform, since a handler reading a
+ * missing field refuses the request, while one reading an attacker-chosen
+ * value proceeds.
+ */
 const toForm = (params: URLSearchParams): Record<string, string> => {
   const form: Record<string, string> = {};
 
-  for (const [key, value] of params) {
-    form[key] = value;
+  for (const key of new Set(params.keys())) {
+    const values = params.getAll(key);
+
+    if (values.length === 1) {
+      form[key] = values[0];
+    }
   }
 
   return form;
