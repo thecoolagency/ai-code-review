@@ -150,6 +150,13 @@ describe('which OpenAI key an installation is served', () => {
     expect(MockChat).not.toHaveBeenCalled();
     expect(comments).toHaveLength(1);
     expect(comments[0]).toContain('No OpenAI API key is set');
+    // This comment is the whole migration path for anyone upgrading. Until
+    // this version the key came from the repository's OPENAI_API_KEY Actions
+    // variable, which is what the old README told them to set, so an
+    // installation that did precisely that now reads "no API key is set" and
+    // has nothing pointing at the reason. Pinned so the line cannot quietly
+    // go missing while the breaking change it explains remains.
+    expect(comments[0]).toContain('Actions variable');
   });
 
   test('allows the shared key when an operator opts in explicitly', async () => {

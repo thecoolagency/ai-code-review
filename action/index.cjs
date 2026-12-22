@@ -199158,7 +199158,15 @@ const robot = (app) => {
                 repo: repo.repo,
                 owner: repo.owner,
                 issue_number: context.pullRequest().pull_number,
-                body: `No OpenAI API key is set for this installation, so there is nothing to review with.\n\nAn organization owner can add one on the [settings page](${settingsUrl()}). The key is encrypted before it is stored, is never displayed again, and is deleted if the App is uninstalled.`,
+                // The migration line earns its place: until this version the key was
+                // read from the repository's OPENAI_API_KEY Actions variable, which is
+                // what the old README told people to set. Without saying so, an
+                // installation that did exactly that is told no key is set — which
+                // from where they are standing is simply false, and sends them to
+                // re-check a variable that is still sitting there being ignored.
+                body: `No OpenAI API key is set for this installation, so there is nothing to review with.\n\n` +
+                    `An organization owner can add one on the [settings page](${settingsUrl()}). The key is encrypted before it is stored, is never displayed again, and is deleted if the App is uninstalled.\n\n` +
+                    `_Upgrading from an earlier version? The \`OPENAI_API_KEY\` repository *Actions variable* is no longer read — a repository variable is visible to anyone who can see the repository's settings, which is the wrong place for a credential. Setting the key on the settings page replaces it._`,
             });
         }
         catch (e) {
