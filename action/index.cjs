@@ -199064,6 +199064,20 @@ const parseIgnoreList = (raw) => raw
     .filter((line) => line !== '');
 const envIgnoreList = () => parseIgnoreList(process.env.IGNORE || process.env.ignore || '');
 /**
+ * Whether a changed file is covered by the ignore list.
+ *
+ * An entry matches a path exactly, except one ending in `/`, which matches
+ * everything beneath that directory. Exact matching alone cannot express
+ * "skip this generated directory": this repository's own `action/` holds
+ * twenty-odd build artefacts whose names change with the bundle, so listing
+ * each is both unreadable and stale after the next build — and the bot
+ * reviewing its own committed bundle is most of the review traffic here.
+ *
+ * A trailing slash is safe to give this meaning because no file's path ends
+ * in one, so no list that already worked changes meaning.
+ */
+const isIgnored = (filename, ignoreList) => ignoreList.some((entry) => entry.endsWith('/') ? filename.startsWith(entry) : filename === entry);
+/**
  * Whether the deployment-wide OPENAI_API_KEY may be used to serve an
  * installation.
  *
@@ -199219,7 +199233,7 @@ const robot = (app) => {
             const filesNames = (files === null || files === void 0 ? void 0 : files.map((file) => file.filename)) || [];
             changedFiles = changedFiles === null || changedFiles === void 0 ? void 0 : changedFiles.filter((file) => filesNames.includes(file.filename));
         }
-        changedFiles = changedFiles === null || changedFiles === void 0 ? void 0 : changedFiles.filter((file) => !ignoreList.includes(file.filename));
+        changedFiles = changedFiles === null || changedFiles === void 0 ? void 0 : changedFiles.filter((file) => !isIgnored(file.filename, ignoreList));
         if (!(changedFiles === null || changedFiles === void 0 ? void 0 : changedFiles.length)) {
             console.log('no change found');
             return 'no change';

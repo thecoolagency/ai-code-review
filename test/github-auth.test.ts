@@ -99,11 +99,14 @@ const API_ORIGIN = 'https://api.github.com';
  * pass: exactly the regression that matters, since GITHUB_API_URL is
  * configurable and a pagination link could name any host.
  */
-const mockGitHub = (routes: Record<string, Route>) => {
+const mockGitHub = (
+  routes: Record<string, Route>,
+  expectedOrigin: string = API_ORIGIN,
+) => {
   const fetchMock = jest.fn(async (url: string | URL, init?: RequestInit) => {
     const parsed = new URL(typeof url === 'string' ? url : url.toString());
 
-    expect(parsed.origin).toBe(API_ORIGIN);
+    expect(parsed.origin).toBe(expectedOrigin);
 
     const route = routes[parsed.pathname];
 
@@ -537,6 +540,123 @@ describe('administrableInstallations', () => {
     mockGitHub({ '/user/installations': { body: {}, status: 500 } });
 
     await expect(administrableInstallations(session)).rejects.toThrow();
+  });
+});
+
+describe('GitHub Enterprise', () => {
+  // GITHUB_API_URL is a documented production setting, and the suite above
+  // deletes it so that a developer's ambient value cannot break 17 tests. That
+  // left the Enterprise path with no coverage at all, which is worse than the
+  // flakiness it fixed: nothing here would notice if the origin check started
+  // refusing an Enterprise host's own pagination links.
+  const GHE = 'https://github.example.test';
+
+  beforeEach(() => {
+    process.env.ENCRYPTION_KEY = KEY;
+    process.env.GITHUB_API_URL = `${GHE}/api/v3`;
+  });
+
+  test('sends its requests to the configured host, not api.github.com', async () => {
+    // mockGitHub asserts the origin of every request it receives, so passing
+    // GHE here is the assertion: a request to api.github.com fails the suite.
+    mockGitHub(
+      {
+        '/api/v3/user/installations': installationsResponse([
+          { id: 10, target_type: 'User', account: { login: 'octocat', id: 1 } },
+        ]),
+      },
+      GHE,
+    );
+
+    await expect(administrableInstallations(session)).resolves.toEqual([
+      { id: 10, account: 'octocat', targetType: 'User' },
+    ]);
+  });
+
+  test('follows a next page on the Enterprise host', async () => {
+    const fetchMock = mockGitHub(
+      {
+        '/api/v3/user/installations': {
+          body: (url: URL) => ({
+            installations: [
+              url.searchParams.get('page') === '2'
+                ? {
+                    id: 2,
+                    target_type: 'User',
+                    account: { login: 'octocat', id: 1 },
+                  }
+                : {
+                    id: 1,
+                    target_type: 'User',
+                    account: { login: 'octocat', id: 1 },
+                  },
+            ],
+          }),
+          link: (url) =>
+            url.searchParams.get('page')
+              ? undefined
+              : `<${GHE}/api/v3/user/installations?per_page=100&page=2>; rel="next"`,
+        },
+      },
+      GHE,
+    );
+
+    await expect(administrableInstallations(session)).resolves.toEqual([
+      { id: 1, account: 'octocat', targetType: 'User' },
+      { id: 2, account: 'octocat', targetType: 'User' },
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  test('resolves a relative next page against the Enterprise host', async () => {
+    // A relative target is valid in a Link header. api.github.com sends
+    // absolute URLs, but a proxy in front of an Enterprise host need not, and
+    // refusing one would silently truncate the installation list.
+    const fetchMock = mockGitHub(
+      {
+        '/api/v3/user/installations': {
+          body: (url: URL) => ({
+            installations: [
+              {
+                id: url.searchParams.get('page') === '2' ? 2 : 1,
+                target_type: 'User',
+                account: { login: 'octocat', id: 1 },
+              },
+            ],
+          }),
+          link: (url) =>
+            url.searchParams.get('page')
+              ? undefined
+              : '</api/v3/user/installations?per_page=100&page=2>; rel="next"',
+        },
+      },
+      GHE,
+    );
+
+    await expect(administrableInstallations(session)).resolves.toEqual([
+      { id: 1, account: 'octocat', targetType: 'User' },
+      { id: 2, account: 'octocat', targetType: 'User' },
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  test('still refuses a next page that leaves the Enterprise host', async () => {
+    // The reason the origin check is pinned to the configured base rather than
+    // to api.github.com: on Enterprise the token is for GHE, and a link to
+    // api.github.com is just as much an exfiltration route as the reverse.
+    mockGitHub(
+      {
+        '/api/v3/user/installations': {
+          body: { installations: [] },
+          link: '<https://api.github.com/user/installations?page=2>; rel="next"',
+        },
+      },
+      GHE,
+    );
+
+    await expect(administrableInstallations(session)).rejects.toThrow(
+      /refusing to follow a next page link/,
+    );
   });
 });
 

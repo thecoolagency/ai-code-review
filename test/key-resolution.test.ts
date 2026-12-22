@@ -220,6 +220,29 @@ describe('which OpenAI key an installation is served', () => {
     expect(MockChat).not.toHaveBeenCalled();
     expect(comments).toHaveLength(0);
   });
+
+  test('an unreadable stored key never falls back to the shared key', async () => {
+    // The case above leaves ALLOW_SHARED_KEY unset, so the shared key is
+    // refused regardless and the test cannot tell "returned early" apart from
+    // "shared key refused". With it set to true the early return is the only
+    // thing standing between an undecryptable row — a key stored under a
+    // previous ENCRYPTION_KEY, say — and that customer's reviews being
+    // quietly billed to the operator's account, which is the whole thing this
+    // store exists to prevent.
+    process.env.OPENAI_API_KEY = 'sk-operator-shared';
+    process.env.ALLOW_SHARED_KEY = 'true';
+    mockedStore.isConfigured.mockReturnValue(true);
+    mockedStore.getSettings.mockRejectedValue(
+      new Error('Unsupported state or unable to authenticate data'),
+    );
+
+    const comments = captureIssueComment();
+
+    await receive();
+
+    expect(MockChat).not.toHaveBeenCalled();
+    expect(comments).toHaveLength(0);
+  });
 });
 
 describe('per-installation review options', () => {
@@ -331,6 +354,45 @@ describe('per-installation review options', () => {
     } finally {
       warn.mockRestore();
     }
+  });
+
+  test('a trailing slash ignores everything under that directory', async () => {
+    // The reason this exists: exact matching cannot express "skip the
+    // generated bundle", which is most of this repository's review traffic.
+    process.env.IGNORE = 'src/';
+    mockedStore.getSettings.mockResolvedValue(
+      settings({ openaiApiKey: 'sk-customer' }),
+    );
+
+    mockAccessToken();
+    mockCompare();
+
+    await probot.receive({
+      name: 'pull_request',
+      payload: { ...payload, action: 'opened' },
+    } as any);
+
+    expect(mockCodeReview).not.toHaveBeenCalled();
+  });
+
+  test('a directory entry does not ignore a sibling with the same prefix', async () => {
+    // 'src' without the slash is an exact entry, so it must not swallow
+    // src/example.ts; and a directory entry must not match a path that merely
+    // starts with the same characters, such as 'srcfoo/x.ts'.
+    process.env.IGNORE = 'src\nsrcfoo/';
+    mockedStore.getSettings.mockResolvedValue(
+      settings({ openaiApiKey: 'sk-customer' }),
+    );
+
+    mockAccessToken();
+    mockCompare();
+
+    await probot.receive({
+      name: 'pull_request',
+      payload: { ...payload, action: 'opened' },
+    } as any);
+
+    expect(mockCodeReview).toHaveBeenCalled();
   });
 
   test('matches a deployment ignore list pasted with Windows line endings', async () => {

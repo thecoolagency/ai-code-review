@@ -49,10 +49,30 @@ installation's own settings take precedence over `MAX_PATCH_LENGTH` and
 | `top_p`               | Nucleus sampling parameter (`0` is allowed).                                                                                   | `1`                             |
 | `max_tokens`          | Maximum tokens in the model response.                                                                                          | Model default                   |
 | `MAX_PATCH_LENGTH`    | Skip files whose patch exceeds this many characters.                                                                           | Unlimited                       |
-| `IGNORE`              | Newline-separated list of file paths to skip. Matched exactly, not as globs.                                                   | —                               |
+| `IGNORE`              | Newline-separated list of file paths to skip. One whole path per line — see below.                                             | —                               |
 | `TARGET_LABEL`        | If set, only review pull requests carrying this label.                                                                         | —                               |
 | `OPENAI_TIMEOUT_MS`   | Per-request timeout. Files are reviewed sequentially, so a hung request stalls the whole run.                                  | `120000`                        |
 | `OPENAI_MAX_RETRIES`  | Retries for failed API requests.                                                                                               | `2`                             |
+
+#### What `IGNORE` matches
+
+Each line is compared for exact equality against the file's path as GitHub
+reports it in the pull request: repository-relative, forward-slash separated,
+and case-sensitive. Blank lines are dropped and each line is trimmed, so a list
+pasted with Windows line endings works.
+
+It is not a glob. A line matches a path exactly, with one exception: a line
+ending in `/` matches everything beneath that directory. So to skip a
+generated directory, name the directory:
+
+```
+action/
+package-lock.json
+```
+
+`action/` skips `action/index.cjs` and `action/src/bot.d.ts` alike;
+`package-lock.json` skips exactly that file. A renamed file is matched on its
+new path, since that is the one GitHub reports.
 
 ### Hosting the App
 
@@ -78,6 +98,13 @@ Which key an installation is served, in order:
 1. the key stored for that installation, if any;
 2. `OPENAI_API_KEY`, if no store is configured or `ALLOW_SHARED_KEY=true`;
 3. otherwise nothing — the bot comments once with a link to the settings page.
+
+A stored key that cannot be read — because the store is unreachable, or
+because it was encrypted under a previous `ENCRYPTION_KEY` — is never treated
+as absent. The review is abandoned and the failure logged, with no comment and
+no fall back to step 2, even where `ALLOW_SHARED_KEY=true` would otherwise
+permit it. An installation's reviews are never billed to the shared key
+because its own key could not be decrypted.
 
 One key serves one installation. An organization installation has a single
 key, used for every repository that installation covers; there is no
@@ -110,15 +137,13 @@ unreachable for every retry, the row survives until something deletes it.
    ```sh
    psql "$DIRECT_DATABASE_URL" -f db/migrations/001_installation_settings.sql
    ```
-   Most providers hand out two connection strings and document the direct one
-   for migrations: a transaction-mode pooler does not hold session state
-   between statements, which breaks the advisory locks and prepared statements
-   migration tools rely on. This particular migration is a single
-   `CREATE TABLE IF NOT EXISTS`, so it will probably survive the pooled string
-   too — but the direct string is the one to reach for as the schema grows, and
-   costs nothing to use now. The pooled string is what the running App wants.
-   On Neon the direct host omits `-pooler`; on Supabase the direct string is
-   port 5432 rather than the pooler's 6543.
+   Providers hand out two connection strings and document the direct one for
+   migrations, because a transaction-mode pooler keeps no session state between
+   statements. This migration is a single `CREATE TABLE IF NOT EXISTS` and will
+   likely survive the pooled string too, but use the direct one as the schema
+   grows. On Neon the direct host omits `-pooler`; on Supabase it is port 5432
+   rather than the pooler's 6543. The pooled string is what the running App
+   wants.
 2. Set the variables above on the deployment, with `DATABASE_URL` set to the
    **pooled** string.
 3. In the App's settings on GitHub, add `<APP_BASE_URL>/api/auth/callback` as

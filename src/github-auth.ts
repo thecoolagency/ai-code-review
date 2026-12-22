@@ -124,7 +124,14 @@ const nextPage = (link: string | null, base: string): string | null => {
   let next: URL;
 
   try {
-    next = new URL(match[1]);
+    // Resolved against the API base, because a relative target is valid in a
+    // Link header even though api.github.com sends absolute ones, and an
+    // Enterprise host or proxy in front of one may not. Resolving is safe
+    // here: a relative target resolves onto the base's own origin, and
+    // anything that resolves elsewhere — an absolute URL, or a
+    // scheme-relative //evil.example — still has to pass the origin check
+    // below.
+    next = new URL(match[1], base);
   } catch {
     throw new Error('GitHub sent a next page link that is not a URL');
   }
