@@ -62,6 +62,17 @@ const app = await listen(async (req, res) => {
     if (p === '/api/auth/callback') return await callback(req, res);
     if (p === '/api/settings') return await settings(req, res);
     if (p === '/api/settings/key') return await saveKey(req, res);
+    // Emulates a host that parses the body before the handler runs, the way
+    // Vercel's Node.js runtime does for form posts: the stream is drained and
+    // the fields arrive on req.body. A handler that only reads the stream sees
+    // an empty form here and rejects every submission.
+    if (p === '/vercel/api/settings/key') {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const parsed = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+      req.body = Object.fromEntries(parsed);
+      return await saveKey(req, res);
+    }
     res.statusCode = 404; res.end();
   } catch (e) { console.error('handler threw', e); res.statusCode = 500; res.end(); }
 });
@@ -186,6 +197,26 @@ ok.push('a signed-out POST writes nothing');
 r = await get('/api/settings/key');
 assert.equal(r.status, 405);
 ok.push('GET on the write route is not allowed');
+
+// A host that parsed the body for us must still be able to save a key.
+// Sign in again: the signed-out check above dropped the session cookie.
+r = await get('/api/auth/login');
+const state3 = new URL(r.headers.get('location')).searchParams.get('state');
+r = await get(`/api/auth/callback?code=abc&state=${encodeURIComponent(state3)}`);
+assert.ok(jar.has('cr_session'), 'could not re-establish a session');
+
+r = await post('/vercel/api/settings/key', {
+  installation_id: String(ADMIN_INSTALL),
+  api_key: 'sk-parsed-by-the-host-0123456789',
+  action: 'save',
+});
+assert.equal(r.headers.get('location'), '/api/settings?notice=saved');
+assert.match(
+  (await storedKey(ADMIN_INSTALL)) ?? '',
+  /^v1\./,
+  'a host-parsed body did not reach the handler',
+);
+ok.push('a body the host already parsed still saves (Vercel runtime)');
 
 await raw`DELETE FROM installation_settings WHERE installation_id IN (${ADMIN_INSTALL}, ${MEMBER_INSTALL})`;
 await raw.end();

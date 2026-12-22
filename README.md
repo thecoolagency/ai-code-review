@@ -39,33 +39,33 @@ All optional. For the App these are deployment-wide defaults; an
 installation's own settings take precedence over `MAX_PATCH_LENGTH` and
 `IGNORE`.
 
-| Variable | Description | Default |
-| --- | --- | --- |
-| `OPENAI_API_ENDPOINT` | OpenAI-compatible API base URL. Any provider implementing `/chat/completions` works. | `https://api.openai.com/v1` |
-| `MODEL` | Model used for reviews. Any model the endpoint serves; set it to whatever is current for you, e.g. `gpt-5.6-luna` to cut cost. | `gpt-5.6-terra` |
-| `PROMPT` | Custom review prompt prepended to each patch. | A brief code-review instruction |
-| `LANGUAGE` | Natural language the review should be written in (e.g. `Chinese`, `French`). | Model default (English) |
-| `temperature` | Sampling temperature passed to the model (`0` is allowed). | `1` |
-| `top_p` | Nucleus sampling parameter (`0` is allowed). | `1` |
-| `max_tokens` | Maximum tokens in the model response. | Model default |
-| `MAX_PATCH_LENGTH` | Skip files whose patch exceeds this many characters. | Unlimited |
-| `IGNORE` | Newline-separated list of file paths to skip. Matched exactly, not as globs. | — |
-| `TARGET_LABEL` | If set, only review pull requests carrying this label. | — |
-| `OPENAI_TIMEOUT_MS` | Per-request timeout. Files are reviewed sequentially, so a hung request stalls the whole run. | `120000` |
-| `OPENAI_MAX_RETRIES` | Retries for failed API requests. | `2` |
+| Variable              | Description                                                                                                                    | Default                         |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------- |
+| `OPENAI_API_ENDPOINT` | OpenAI-compatible API base URL. Any provider implementing `/chat/completions` works.                                           | `https://api.openai.com/v1`     |
+| `MODEL`               | Model used for reviews. Any model the endpoint serves; set it to whatever is current for you, e.g. `gpt-5.6-luna` to cut cost. | `gpt-5.6-terra`                 |
+| `PROMPT`              | Custom review prompt prepended to each patch.                                                                                  | A brief code-review instruction |
+| `LANGUAGE`            | Natural language the review should be written in (e.g. `Chinese`, `French`).                                                   | Model default (English)         |
+| `temperature`         | Sampling temperature passed to the model (`0` is allowed).                                                                     | `1`                             |
+| `top_p`               | Nucleus sampling parameter (`0` is allowed).                                                                                   | `1`                             |
+| `max_tokens`          | Maximum tokens in the model response.                                                                                          | Model default                   |
+| `MAX_PATCH_LENGTH`    | Skip files whose patch exceeds this many characters.                                                                           | Unlimited                       |
+| `IGNORE`              | Newline-separated list of file paths to skip. Matched exactly, not as globs.                                                   | —                               |
+| `TARGET_LABEL`        | If set, only review pull requests carrying this label.                                                                         | —                               |
+| `OPENAI_TIMEOUT_MS`   | Per-request timeout. Files are reviewed sequentially, so a hung request stalls the whole run.                                  | `120000`                        |
+| `OPENAI_MAX_RETRIES`  | Retries for failed API requests.                                                                                               | `2`                             |
 
 ### Hosting the App
 
-| Variable | Description |
-| --- | --- |
-| `APP_ID`, `PRIVATE_KEY`, `WEBHOOK_SECRET` | The GitHub App's own credentials, read by Probot. |
-| `DATABASE_URL` | Postgres holding per-installation settings. Setting this puts the deployment in multi-tenant mode. Use the provider's **pooled** connection string. |
-| `ENCRYPTION_KEY` | 32 random bytes, base64. Encrypts stored API keys and the session cookie. Generate with `npm run generate-key`. |
-| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | The App's OAuth credentials, for signing in to the settings page. |
-| `APP_BASE_URL` | The deployment's public origin, e.g. `https://example.vercel.app`. Used to build the OAuth redirect and to link to the settings page from comments. Inferred from `VERCEL_URL` when unset. |
-| `OPENAI_API_KEY` | A single shared key. **See the warning below.** |
-| `ALLOW_SHARED_KEY` | Set to `true` to permit `OPENAI_API_KEY` even when `DATABASE_URL` is set. |
-| `GITHUB_API_URL`, `GITHUB_SERVER_URL` | Point the App at a GitHub Enterprise Server instance. |
+| Variable                                   | Description                                                                                                                                                                                |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `APP_ID`, `PRIVATE_KEY`, `WEBHOOK_SECRET`  | The GitHub App's own credentials, read by Probot.                                                                                                                                          |
+| `DATABASE_URL`                             | Postgres holding per-installation settings. Setting this puts the deployment in multi-tenant mode. Use the provider's **pooled** connection string.                                        |
+| `ENCRYPTION_KEY`                           | 32 random bytes, base64. Encrypts stored API keys and the session cookie. Generate with `npm run generate-key`.                                                                            |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | The App's OAuth credentials, for signing in to the settings page.                                                                                                                          |
+| `APP_BASE_URL`                             | The deployment's public origin, e.g. `https://example.vercel.app`. Used to build the OAuth redirect and to link to the settings page from comments. Inferred from `VERCEL_URL` when unset. |
+| `OPENAI_API_KEY`                           | A single shared key. **See the warning below.**                                                                                                                                            |
+| `ALLOW_SHARED_KEY`                         | Set to `true` to permit `OPENAI_API_KEY` even when `DATABASE_URL` is set.                                                                                                                  |
+| `GITHUB_API_URL`, `GITHUB_SERVER_URL`      | Point the App at a GitHub Enterprise Server instance.                                                                                                                                      |
 
 > **Do not set `OPENAI_API_KEY` on a multi-tenant deployment.** It would bill
 > every installation's reviews to one account. When `DATABASE_URL` is set the
@@ -95,6 +95,20 @@ Which key an installation is served, in order:
    subscription — GitHub
    [delivers it to every App and it cannot be subscribed to manually](https://docs.github.com/en/webhooks/webhook-events-and-payloads#installation)
    — so stored keys are deleted on uninstall without further configuration.
+5. Give the App the **Members: Read-only** _organization_ permission. Reviewing
+   does not need it; the settings page does. Before storing a key for an
+   organization the App asks GitHub whether the signed-in user is an active
+   admin of it, and
+   [that endpoint requires Members (read)](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps).
+   Without the permission GitHub refuses the call and every organization
+   installation looks unadministered, so no one can configure a key for one.
+   Personal installations are unaffected — they are matched on account id and
+   need no organization permission.
+
+> Adding a permission to an App that is already installed does not take effect
+> on its own: GitHub asks each existing installation's owner to approve it, and
+> until they do, that installation keeps the old set. Expect to re-approve your
+> own installations after step 5.
 
 ## How comments are placed
 

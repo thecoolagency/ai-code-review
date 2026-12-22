@@ -206,6 +206,58 @@ describe('administrableInstallations', () => {
     await expect(administrableInstallations(session)).resolves.toEqual([]);
   });
 
+  test('reports a refused membership read as a missing permission', async () => {
+    // Reading an organization membership needs the Members (read) permission.
+    // Without it GitHub answers 403 and every organization installation looks
+    // unadministered, which is an operator problem rather than the customer's:
+    // it has to be visible somewhere, not swallowed.
+    const logged: string[] = [];
+    const error = jest
+      .spyOn(console, 'error')
+      .mockImplementation((message) => void logged.push(String(message)));
+
+    mockGitHub({
+      '/user/installations': installationsResponse([
+        {
+          id: 23,
+          target_type: 'Organization',
+          account: { login: 'acme', id: 7 },
+        },
+      ]),
+      '/orgs/acme/memberships/octocat': { body: {}, status: 403 },
+    });
+
+    await expect(administrableInstallations(session)).resolves.toEqual([]);
+    expect(logged.join('\n')).toMatch(/Members \(read\)/);
+
+    error.mockRestore();
+  });
+
+  test('stays quiet when the user is simply not a member', async () => {
+    // A 404 is the ordinary "not in this organization" answer and must not be
+    // reported as a misconfiguration.
+    const logged: string[] = [];
+    const error = jest
+      .spyOn(console, 'error')
+      .mockImplementation((message) => void logged.push(String(message)));
+
+    mockGitHub({
+      '/user/installations': installationsResponse([
+        {
+          id: 23,
+          target_type: 'Organization',
+          account: { login: 'acme', id: 7 },
+        },
+      ]),
+      '/orgs/acme/memberships/octocat': { body: {}, status: 404 },
+    });
+
+    await expect(administrableInstallations(session)).resolves.toEqual([]);
+    expect(logged).toEqual([]);
+
+    error.mockRestore();
+  });
+
   test('skips an installation with no account', async () => {
     mockGitHub({
       '/user/installations': installationsResponse([

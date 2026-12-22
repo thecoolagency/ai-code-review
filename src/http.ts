@@ -91,10 +91,89 @@ export const baseUrl = (req: IncomingMessage): string => {
 
 const MAX_BODY_BYTES = 64 * 1024;
 
-/** Read a form-encoded body into key/value pairs. */
+/**
+ * A body the host already parsed, if there is one.
+ *
+ * Returns undefined when the handler should read the stream itself. Accessing
+ * `req.body` is deliberately guarded: on Vercel it is a getter that throws on
+ * a malformed payload, and a throw here would be reported as a server fault
+ * rather than the bad request it is.
+ */
+const preparsedBody = (
+  req: IncomingMessage,
+): Record<string, string> | undefined => {
+  let body: unknown;
+
+  try {
+    body = (req as IncomingMessage & { body?: unknown }).body;
+  } catch {
+    return {};
+  }
+
+  if (body === undefined || body === null) {
+    return undefined;
+  }
+
+  // Already decoded into fields.
+  if (typeof body === 'object' && !Buffer.isBuffer(body)) {
+    const form: Record<string, string> = {};
+
+    for (const [key, value] of Object.entries(
+      body as Record<string, unknown>,
+    )) {
+      if (typeof value === 'string') {
+        form[key] = value;
+      } else if (typeof value === 'number' || typeof value === 'boolean') {
+        form[key] = String(value);
+      }
+      // Anything else (arrays, nested objects) is not a form field this app
+      // accepts, so it is dropped rather than coerced into a misleading value.
+    }
+
+    return form;
+  }
+
+  // Handed over as raw text or bytes: decode it as a form body.
+  if (typeof body === 'string') {
+    return toForm(new URLSearchParams(body));
+  }
+
+  if (Buffer.isBuffer(body)) {
+    return toForm(new URLSearchParams(body.toString('utf8')));
+  }
+
+  return undefined;
+};
+
+const toForm = (params: URLSearchParams): Record<string, string> => {
+  const form: Record<string, string> = {};
+
+  for (const [key, value] of params) {
+    form[key] = value;
+  }
+
+  return form;
+};
+
+/**
+ * Read a form-encoded body into key/value pairs.
+ *
+ * Some hosts parse the body before the handler runs and expose it as
+ * `req.body` — Vercel's Node.js runtime does this for
+ * `application/x-www-form-urlencoded` unless the function opts out. That
+ * consumes the stream, so iterating `req` there yields nothing and every
+ * submission would look empty. Prefer an already-parsed body, and fall back
+ * to reading the stream on a plain Node server or in a test.
+ */
 export const readForm = async (
   req: IncomingMessage,
 ): Promise<Record<string, string>> => {
+  const parsed = preparsedBody(req);
+
+  if (parsed !== undefined) {
+    return parsed;
+  }
+
   const chunks: Buffer[] = [];
   let total = 0;
 
@@ -109,14 +188,7 @@ export const readForm = async (
     chunks.push(buf);
   }
 
-  const params = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
-  const form: Record<string, string> = {};
-
-  for (const [key, value] of params) {
-    form[key] = value;
-  }
-
-  return form;
+  return toForm(new URLSearchParams(Buffer.concat(chunks).toString('utf8')));
 };
 
 const ESCAPES: Record<string, string> = {

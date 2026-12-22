@@ -17,6 +17,12 @@ export declare class OAuthNotConfiguredError extends Error {
 }
 export declare const isOAuthConfigured: () => boolean;
 export declare const authorizeUrl: (state: string, redirectUri: string) => string;
+/** A non-2xx answer from GitHub, carrying the status so callers can tell
+ *  "you are not an admin" apart from "this App cannot read memberships". */
+export declare class GitHubError extends Error {
+    readonly status: number;
+    constructor(message: string, status: number);
+}
 /** Trade an OAuth code for a user access token. */
 export declare const exchangeCode: (code: string, redirectUri: string) => Promise<string>;
 export declare const createSession: (token: string) => Promise<Session>;

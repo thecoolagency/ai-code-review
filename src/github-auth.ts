@@ -82,6 +82,18 @@ export const authorizeUrl = (state: string, redirectUri: string): string => {
   return `${serverBase()}/login/oauth/authorize?${params}`;
 };
 
+/** A non-2xx answer from GitHub, carrying the status so callers can tell
+ *  "you are not an admin" apart from "this App cannot read memberships". */
+export class GitHubError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = 'GitHubError';
+  }
+}
+
 const githubJson = async <T>(path: string, token: string): Promise<T> => {
   const response = await fetch(`${apiBase()}${path}`, {
     headers: {
@@ -93,7 +105,10 @@ const githubJson = async <T>(path: string, token: string): Promise<T> => {
   });
 
   if (!response.ok) {
-    throw new Error(`GitHub ${path} responded ${response.status}`);
+    throw new GitHubError(
+      `GitHub ${path} responded ${response.status}`,
+      response.status,
+    );
   }
 
   return (await response.json()) as T;
@@ -230,8 +245,21 @@ export const administrableInstallations = async (
         return membership.state === 'active' && membership.role === 'admin'
           ? entry
           : null;
-      } catch {
-        // No readable membership means no demonstrated admin rights.
+      } catch (error) {
+        // No readable membership means no demonstrated admin rights, so the
+        // installation is excluded either way. But a 403 is an operator
+        // problem, not the customer's: reading an organization membership
+        // needs the "Members" (read) organization permission, and without it
+        // every organization would silently look unadministered. Say so,
+        // rather than letting it read as "you administer nothing".
+        if (error instanceof GitHubError && error.status === 403) {
+          console.error(
+            `cannot read ${account.login} membership: the App is missing the ` +
+              'Members (read) organization permission, so its organization ' +
+              'installations cannot be configured',
+          );
+        }
+
         return null;
       }
     }),

@@ -28,17 +28,17 @@ default_events:
   # - gollum
   # - issue_comment
   # - issues
-# - label
-# - milestone
-# - member
-# - membership
-# - org_block
-# - organization
-# - page_build
-# - project
-# - project_card
-# - project_column
-# - public
+  # - label
+  # - milestone
+  # - member
+  # - membership
+  # - org_block
+  # - organization
+  # - page_build
+  # - project
+  # - project_card
+  # - project_column
+  # - public
   - pull_request
 # - pull_request_review
 # - pull_request_review_comment
@@ -106,7 +106,15 @@ default_permissions:
 
   # Organization members and teams.
   # https://developer.github.com/v3/apps/permissions/#permission-on-members
-  # members: read
+  #
+  # Required by the settings page, not by reviewing. Before it stores a key
+  # for an organization installation, the App asks GitHub whether the signed-in
+  # user is an active *admin* of that organization
+  # (GET /orgs/{org}/memberships/{username}), so a plain member cannot set or
+  # replace the organization's key. That endpoint needs Members (read); without
+  # it the call is refused and every organization installation silently looks
+  # unadministered.
+  members: read
 
   # View and manage users blocked by the organization.
   # https://developer.github.com/v3/apps/permissions/#permission-on-organization-user-blocking
