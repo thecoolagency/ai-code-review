@@ -22,11 +22,34 @@ const makeSession = (): Session => ({
   expiresAt: Date.now() + 60_000,
 });
 
+/** Put a variable back as it was found, absent included. */
+const restoreEnv = (name: string, value: string | undefined): void => {
+  if (value === undefined) {
+    delete process.env[name];
+  } else {
+    process.env[name] = value;
+  }
+};
+
 let session: Session;
-const realFetch = global.fetch;
-const realEncryptionKey = process.env.ENCRYPTION_KEY;
+let realFetch: typeof global.fetch;
+let realEncryptionKey: string | undefined;
+let realApiUrl: string | undefined;
 
 beforeEach(() => {
+  // Captured per test, not at module load: an outer setup layer that changes
+  // any of these in its own hook would otherwise be rolled back to the value
+  // this file happened to load with, which is the order-dependence these
+  // hooks exist to prevent.
+  realFetch = global.fetch;
+  realEncryptionKey = process.env.ENCRYPTION_KEY;
+  realApiUrl = process.env.GITHUB_API_URL;
+
+  // The suite asserts every request goes to the public API origin, so an
+  // ambient GITHUB_API_URL — anyone pointed at GitHub Enterprise — would fail
+  // 17 of these tests for a reason that has nothing to do with the code.
+  delete process.env.GITHUB_API_URL;
+
   session = makeSession();
 });
 
@@ -36,11 +59,8 @@ afterEach(() => {
   // master key, and leaving that behind makes later suites order-dependent.
   global.fetch = realFetch;
 
-  if (realEncryptionKey === undefined) {
-    delete process.env.ENCRYPTION_KEY;
-  } else {
-    process.env.ENCRYPTION_KEY = realEncryptionKey;
-  }
+  restoreEnv('ENCRYPTION_KEY', realEncryptionKey);
+  restoreEnv('GITHUB_API_URL', realApiUrl);
 
   jest.restoreAllMocks();
 });
