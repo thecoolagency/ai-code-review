@@ -10,34 +10,78 @@ import { tamperEnvelope } from './tamper';
 
 const KEY = 'K'.repeat(43) + '=';
 
-const session: Session = {
+/**
+ * Built fresh per test. A session created once at module load carries a fixed
+ * expiry, so a slow or growing suite would start failing on the clock rather
+ * than on behaviour.
+ */
+const makeSession = (): Session => ({
   token: 'gho_token',
   login: 'octocat',
   userId: 1,
   expiresAt: Date.now() + 60_000,
+});
+
+let session: Session;
+const realFetch = global.fetch;
+
+beforeEach(() => {
+  session = makeSession();
+});
+
+afterEach(() => {
+  // Leave the global as it was found, so one suite cannot affect another.
+  global.fetch = realFetch;
+});
+
+type Route = {
+  body: unknown;
+  status?: number;
+  /**
+   * A Link header, for exercising pagination. As a function it is given the
+   * request URL, so one route can answer page 1 with a next link and later
+   * pages without one.
+   */
+  link?: string | ((url: URL) => string | undefined);
 };
 
-type Route = { body: unknown; status?: number };
-
 /**
- * Stand in for GitHub. Routes are matched by path suffix so the tests read
- * as the endpoints they exercise.
+ * Stand in for GitHub. Routes are keyed by exact pathname — not by substring,
+ * which would also match a login that happens to appear in a query string, and
+ * would let a wrong API base or a malformed path pass unnoticed.
  */
 const mockGitHub = (routes: Record<string, Route>) => {
-  const fetchMock = jest.fn(async (url: string | URL) => {
-    const href = typeof url === 'string' ? url : url.toString();
-    const match = Object.keys(routes).find((path) => href.includes(path));
+  const fetchMock = jest.fn(async (url: string | URL, init?: RequestInit) => {
+    const parsed = new URL(typeof url === 'string' ? url : url.toString());
+    const route = routes[parsed.pathname];
 
-    if (!match) {
-      return { ok: false, status: 404, json: async () => ({}) };
+    if (!route) {
+      return {
+        ok: false,
+        status: 404,
+        headers: new Headers(),
+        json: async () => ({}),
+      };
     }
 
-    const route = routes[match];
+    // Every one of these endpoints is authorized by the session's token;
+    // sending the wrong one, or none, must not look like success.
+    const auth = new Headers(init?.headers).get('authorization');
+    expect(auth).toBe('Bearer gho_token');
+
     const status = route.status ?? 200;
+    const headers = new Headers();
+    const link =
+      typeof route.link === 'function' ? route.link(parsed) : route.link;
+
+    if (link) {
+      headers.set('link', link);
+    }
 
     return {
       ok: status >= 200 && status < 300,
       status,
+      headers,
       json: async () => route.body,
     };
   });
@@ -204,6 +248,56 @@ describe('administrableInstallations', () => {
     });
 
     await expect(administrableInstallations(session)).resolves.toEqual([]);
+  });
+
+  test('follows pagination instead of truncating the list', async () => {
+    // GitHub caps a page at 100 and advertises the rest through a Link header.
+    // Reading only the first page would look like "you do not administer
+    // those" rather than a truncated list.
+    const fetchMock = mockGitHub({
+      '/user/installations': {
+        body: {
+          installations: [
+            {
+              id: 1,
+              target_type: 'User',
+              account: { login: 'octocat', id: 1 },
+            },
+          ],
+        },
+        // Advertise a second page only on the first request, so the walk ends.
+        link: (url) =>
+          url.searchParams.get('page')
+            ? undefined
+            : '<https://api.github.com/user/installations?per_page=100&page=2>; rel="next"',
+      },
+    });
+
+    // The second page is the same pathname, so answer it without a Link to end
+    // the walk, and confirm both pages were requested.
+    await expect(administrableInstallations(session)).resolves.toEqual([
+      { id: 1, account: 'octocat', targetType: 'User' },
+      { id: 1, account: 'octocat', targetType: 'User' },
+    ]);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(
+      new URL(fetchMock.mock.calls[1][0] as string).searchParams.get('page'),
+    ).toBe('2');
+  });
+
+  test('stops walking pages when there is no next link', async () => {
+    const fetchMock = mockGitHub({
+      '/user/installations': installationsResponse([
+        { id: 1, target_type: 'User', account: { login: 'octocat', id: 1 } },
+      ]),
+    });
+
+    await expect(administrableInstallations(session)).resolves.toEqual([
+      { id: 1, account: 'octocat', targetType: 'User' },
+    ]);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   test('reports a refused membership read as a missing permission', async () => {

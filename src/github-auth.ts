@@ -94,8 +94,42 @@ export class GitHubError extends Error {
   }
 }
 
-const githubJson = async <T>(path: string, token: string): Promise<T> => {
-  const response = await fetch(`${apiBase()}${path}`, {
+/** The URL of the next page, from a Link header, or null at the last page. */
+const nextPage = (link: string | null): string | null => {
+  const match = link?.match(/<([^>]+)>;\s*rel="next"/);
+
+  return match ? match[1] : null;
+};
+
+/**
+ * Read every page of a list endpoint.
+ *
+ * GitHub caps a page at 100 entries and advertises the next one through the
+ * Link header. Reading only the first page would silently drop a user's
+ * remaining installations, which looks like "you do not administer those"
+ * rather than a truncated list.
+ */
+const githubJsonAllPages = async <T>(
+  path: string,
+  token: string,
+  entries: (body: unknown) => T[],
+): Promise<T[]> => {
+  const collected: T[] = [];
+  let url: string | null = `${apiBase()}${path}`;
+
+  // GitHub allows at most 100 per page, so this is 10,000 installations: far
+  // past anything real, but bounded so a malformed Link cannot spin forever.
+  for (let page = 0; url && page < 100; page += 1) {
+    const response: Response = await githubFetch(url, token);
+    collected.push(...entries(await response.json()));
+    url = nextPage(response.headers.get('link'));
+  }
+
+  return collected;
+};
+
+const githubFetch = async (url: string, token: string): Promise<Response> => {
+  const response = await fetch(url, {
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: 'application/vnd.github+json',
@@ -105,14 +139,19 @@ const githubJson = async <T>(path: string, token: string): Promise<T> => {
   });
 
   if (!response.ok) {
+    // The path only, never the full URL: a Link header carries query
+    // parameters that need not end up in a log line.
     throw new GitHubError(
-      `GitHub ${path} responded ${response.status}`,
+      `GitHub ${new URL(url).pathname} responded ${response.status}`,
       response.status,
     );
   }
 
-  return (await response.json()) as T;
+  return response;
 };
+
+const githubJson = async <T>(path: string, token: string): Promise<T> =>
+  (await githubFetch(`${apiBase()}${path}`, token)).json() as Promise<T>;
 
 /** Trade an OAuth code for a user access token. */
 export const exchangeCode = async (
@@ -207,13 +246,18 @@ export const openSession = (sealed: string | undefined): Session | null => {
 export const administrableInstallations = async (
   session: Session,
 ): Promise<Installation[]> => {
-  const { installations } = await githubJson<{
-    installations: {
-      id: number;
-      target_type: string;
-      account: { login: string; id: number } | null;
-    }[];
-  }>('/user/installations?per_page=100', session.token);
+  type RawInstallation = {
+    id: number;
+    target_type: string;
+    account: { login: string; id: number } | null;
+  };
+
+  const installations = await githubJsonAllPages<RawInstallation>(
+    '/user/installations?per_page=100',
+    session.token,
+    (body) =>
+      (body as { installations?: RawInstallation[] }).installations ?? [],
+  );
 
   const allowed = await Promise.all(
     installations.map(async (installation) => {

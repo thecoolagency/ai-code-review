@@ -8,7 +8,16 @@
  * integrity check but is not one.
  */
 export const tamperField = (field: string): string => {
-  const at = Math.floor(field.length / 2);
+  // A one-character field has nothing but its last character, so there is no
+  // safe edit. Fail rather than return something that may decode unchanged and
+  // leave a tamper test passing without testing anything.
+  if (field.length < 2) {
+    throw new Error('field is too short to tamper with meaningfully');
+  }
+
+  // (length - 1) / 2 rather than length / 2: at length 2 the latter picks
+  // index 1, which is the final character and the very case this avoids.
+  const at = Math.floor((field.length - 1) / 2);
   const replacement = field[at] === 'A' ? 'B' : 'A';
 
   return field.slice(0, at) + replacement + field.slice(at + 1);
