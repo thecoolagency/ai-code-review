@@ -48,7 +48,7 @@ installation's own settings take precedence over `MAX_PATCH_LENGTH` and
 | `temperature`         | Sampling temperature passed to the model (`0` is allowed).                                                                     | `1`                             |
 | `top_p`               | Nucleus sampling parameter (`0` is allowed).                                                                                   | `1`                             |
 | `max_tokens`          | Maximum tokens in the model response.                                                                                          | Model default                   |
-| `MAX_PATCH_LENGTH`    | Skip files whose patch exceeds this many characters.                                                                           | Unlimited                       |
+| `MAX_PATCH_LENGTH`    | Skip files whose patch exceeds this many characters. `unlimited`, `none`, `off` or `infinity` removes the cap entirely.        | `100000`                        |
 | `IGNORE`              | Newline-separated list of file paths to skip. One whole path per line — see below.                                             | —                               |
 | `TARGET_LABEL`        | If set, only review pull requests carrying this label.                                                                         | —                               |
 | `OPENAI_TIMEOUT_MS`   | Per-request timeout. Files are reviewed sequentially, so a hung request stalls the whole run.                                  | `120000`                        |
@@ -120,12 +120,23 @@ per-repository key.
 > reviews stopping, not reviews going to the wrong account.
 
 A stored key is deleted when the App receives GitHub's uninstall event for that
-installation. GitHub retries a failed delivery, but a key is not guaranteed to
-be removed the instant someone uninstalls: if the deployment or the database is
-unreachable for every retry, the row survives until something deletes it.
+installation. If that deletion fails, the App answers 500 so GitHub records the
+delivery as failed rather than succeeded.
+
+Be aware of what that does and does not guarantee. **GitHub does not
+automatically redeliver failed webhook deliveries.** A failed delivery is kept
+for three days, visible under the App's Advanced settings, and can be
+redelivered by hand or by a scheduled job calling
+`POST /app/hook/deliveries/{delivery_id}/attempts` — but nothing redelivers it
+on its own. So if the database is unreachable when someone uninstalls, the row
+survives until a redelivery succeeds or something else deletes it. An operator
+who takes the deletion promise seriously should run such a job; GitHub
+[documents one][redeliver].
+
+[redeliver]: https://docs.github.com/en/webhooks/using-webhooks/automatically-redelivering-failed-deliveries-for-a-github-app-webhook
 
 > **Upgrading:** earlier versions also read an `OPENAI_API_KEY` repository
-> *Actions variable* as a fallback. That path is gone — a repository variable
+> _Actions variable_ as a fallback. That path is gone — a repository variable
 > is readable by anyone who can open the repository's settings, which is the
 > wrong place for a credential. Installations that relied on it must set their
 > key on the settings page instead.

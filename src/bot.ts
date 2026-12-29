@@ -32,19 +32,50 @@ const settingsUrl = (): string => {
 };
 
 /**
- * The patch-size limit a value asks for, or Infinity for no limit.
+ * The default cap on a single file's patch, in characters.
+ *
+ * Chosen to be generous for code and ungenerous for everything else. A real
+ * source file's diff is rarely past a few thousand characters; what runs to
+ * six figures is lockfiles, minified bundles, generated clients and vendored
+ * directories — exactly the files where a review is worthless and the bill is
+ * largest. Roughly 25k tokens, so one such file is cents rather than
+ * fractions of a cent, and a pull request full of them is real money.
+ *
+ * This is a default, not a judgement about any particular repository. Raise
+ * it, lower it, or switch it off with MAX_PATCH_LENGTH.
+ */
+const DEFAULT_MAX_PATCH_LENGTH = 100_000;
+
+/** Values that ask, in so many words, for no limit at all. */
+const UNLIMITED = new Set(['unlimited', 'none', 'off', 'infinity']);
+
+/**
+ * The patch-size limit a value asks for.
  *
  * Every source goes through here — the environment and the settings store
  * alike. Parsed rather than coerced: `+'banana'` is NaN, and every comparison
  * with NaN is false, so a bad value would not raise the limit but remove it,
  * sending patches of any size to the API. Zero and negatives are refused for
  * the mirror-image reason: they would silently skip every file.
+ *
+ * Absent and invalid both fall back to DEFAULT_MAX_PATCH_LENGTH rather than
+ * to no limit. Falling back to no limit made the two worst inputs — saying
+ * nothing, and saying something wrong — produce the most expensive possible
+ * behaviour, on the customer's own API key. A typo in a deployment variable
+ * should not quietly become an open tab.
+ *
+ * No limit is still available, but it has to be asked for: MAX_PATCH_LENGTH
+ * set to `unlimited`, `none`, `off` or `infinity`.
  */
 const patchLimit = (
   raw: string | number | null | undefined,
   source: string,
 ): number => {
   if (raw === null || raw === undefined || raw === '') {
+    return DEFAULT_MAX_PATCH_LENGTH;
+  }
+
+  if (typeof raw === 'string' && UNLIMITED.has(raw.trim().toLowerCase())) {
     return Infinity;
   }
 
@@ -52,12 +83,14 @@ const patchLimit = (
 
   if (!Number.isSafeInteger(parsed) || parsed <= 0) {
     // Name the source: an operator reading this needs to know whether to fix
-    // a deployment variable or an installation's saved settings.
+    // a deployment variable or an installation's saved settings. Say what
+    // was used instead, so the warning is not just a complaint.
     console.warn(
-      `${source} is not a positive whole number, ignoring it: ${raw}`,
+      `${source} is not a positive whole number, falling back to ` +
+        `${DEFAULT_MAX_PATCH_LENGTH}: ${raw}`,
     );
 
-    return Infinity;
+    return DEFAULT_MAX_PATCH_LENGTH;
   }
 
   return parsed;
@@ -245,6 +278,23 @@ export const robot = (app: Probot) => {
         `could not forget settings for installation ${installationId}`,
         e,
       );
+
+      // Rethrow. Swallowing this returned 200, so GitHub recorded the
+      // delivery as succeeded and the customer's key stayed in the database
+      // with nothing left to prompt another attempt — the one failure mode
+      // the privacy promise cannot afford. Throwing makes Probot answer 500,
+      // which GitHub records as a failed delivery.
+      //
+      // Be clear about what that does and does not buy. GitHub does NOT
+      // retry a failed delivery on its own; the documentation is explicit
+      // that failed deliveries are not automatically redelivered. What a 500
+      // gets is a delivery recorded as failed, visible under the App's
+      // Advanced settings and redeliverable for three days, by hand or by a
+      // scheduled job calling POST /app/hook/deliveries/{id}/attempts. So
+      // this turns a silent permanent leak into a recorded, recoverable one
+      // — which is worth having, but is not deletion on its own. Nothing
+      // redelivers within those three days unless someone sets that up.
+      throw e;
     }
   });
 

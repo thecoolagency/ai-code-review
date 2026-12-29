@@ -333,6 +333,73 @@ describe('per-installation review options', () => {
     }
   });
 
+  /**
+   * Unset and invalid both used to mean no limit at all, so the two worst
+   * inputs — saying nothing, and saying something wrong — produced the most
+   * expensive possible behaviour on the customer's own API key. A huge patch
+   * is a lockfile or a minified bundle, where the review is worthless and the
+   * bill is largest.
+   */
+  describe('the default cap is finite', () => {
+    // Comfortably past DEFAULT_MAX_PATCH_LENGTH (100_000).
+    const huge = {
+      commits: [{ sha: 'head-sha' }],
+      files: [
+        {
+          filename: 'package-lock.json',
+          status: 'modified',
+          patch: '+'.repeat(150_000),
+        },
+      ],
+    };
+
+    const review = async () => {
+      mockedStore.getSettings.mockResolvedValue(
+        settings({ openaiApiKey: 'sk-customer' }),
+      );
+      mockAccessToken();
+      mockCompare(huge);
+
+      await probot.receive({
+        name: 'pull_request',
+        payload: { ...payload, action: 'opened' },
+      } as any);
+    };
+
+    test('skips an oversized patch when no limit is configured', async () => {
+      delete process.env.MAX_PATCH_LENGTH;
+
+      await review();
+
+      expect(mockCodeReview).not.toHaveBeenCalled();
+    });
+
+    test('skips an oversized patch when the configured limit is unusable', async () => {
+      process.env.MAX_PATCH_LENGTH = 'banana';
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+      try {
+        await review();
+
+        expect(mockCodeReview).not.toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    // Removing the cap is still possible; it just has to be asked for.
+    test.each(['unlimited', 'none', 'off', 'infinity', 'UNLIMITED', ' none '])(
+      'reviews an oversized patch when the limit is explicitly %p',
+      async (value) => {
+        process.env.MAX_PATCH_LENGTH = value;
+
+        await review();
+
+        expect(mockCodeReview).toHaveBeenCalled();
+      },
+    );
+  });
+
   test('a bad deployment limit does not let an oversized patch through', async () => {
     process.env.MAX_PATCH_LENGTH = 'banana';
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
@@ -351,13 +418,14 @@ describe('per-installation review options', () => {
         payload: { ...payload, action: 'opened' },
       } as any);
 
-      // Falling back to Infinity is deliberate: unlimited is the documented
-      // default when MAX_PATCH_LENGTH is unset, so an unusable value should
-      // behave as if it were absent rather than as if it were zero.
+      // An unusable value behaves as if it were absent, which is still the
+      // right call — but absent now means the default cap, not no cap. This
+      // patch is small, so it is reviewed either way; the test below is the
+      // one that shows the cap is finite.
       expect(mockCodeReview).toHaveBeenCalled();
       expect(warn).toHaveBeenCalledWith(
         expect.stringContaining(
-          'MAX_PATCH_LENGTH is not a positive whole number',
+          'MAX_PATCH_LENGTH is not a positive whole number, falling back to 100000',
         ),
       );
     } finally {
@@ -539,10 +607,18 @@ describe('uninstalling', () => {
     expect(mockedStore.forgetInstallation).not.toHaveBeenCalled();
   });
 
-  test('survives a failure to forget', async () => {
+  /**
+   * This used to assert the opposite — that a failed deletion was swallowed.
+   * Swallowing answered 200, so GitHub recorded the delivery as succeeded and
+   * the customer's key stayed in the database with nothing left to prompt
+   * another attempt. Propagating makes Probot answer 500, which GitHub
+   * records as a failed delivery: redeliverable for three days rather than
+   * lost. GitHub does not redeliver it by itself.
+   */
+  test('propagates a failure to forget, so the delivery is not recorded as succeeded', async () => {
     mockedStore.isConfigured.mockReturnValue(true);
     mockedStore.forgetInstallation.mockRejectedValue(new Error('db down'));
 
-    await expect(uninstall()).resolves.not.toThrow();
+    await expect(uninstall()).rejects.toThrow(/db down/);
   });
 });
