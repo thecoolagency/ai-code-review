@@ -198775,8 +198775,15 @@ const hasEncryptionKey = () => {
         masterKey();
         return true;
     }
-    catch (_a) {
-        return false;
+    catch (error) {
+        // Only a key problem answers "no". A bare catch here would also swallow
+        // anything unexpected thrown on the way — a bug added to masterKey later,
+        // say — and report a missing key, sending an operator after the wrong
+        // thing entirely. Raised on PR #6.
+        if (error instanceof EncryptionKeyError) {
+            return false;
+        }
+        throw error;
     }
 };
 /**
@@ -199107,7 +199114,7 @@ const sql = () => store_awaiter(void 0, void 0, void 0, function* () {
     // connection, which is exactly what max: 1 is meant to prevent.
     if (!connecting) {
         const startedIn = generation;
-        const attempt = __nccwpck_require__.e(/* import() */ 552).then(__nccwpck_require__.bind(__nccwpck_require__, 72552)).then(({ default: postgres }) => {
+        const attempt = __nccwpck_require__.e(/* import() */ 552).then(__nccwpck_require__.bind(__nccwpck_require__, 72552)).then(({ default: postgres }) => store_awaiter(void 0, void 0, void 0, function* () {
             const created = postgres(url, {
                 // One connection per function instance. Point DATABASE_URL at the
                 // provider's pooled endpoint (pgbouncer) rather than raising this:
@@ -199127,12 +199134,26 @@ const sql = () => store_awaiter(void 0, void 0, void 0, function* () {
             // instead: whoever asked can ask again, and will get a connection from
             // the current generation.
             if (startedIn !== generation) {
-                void created.end({ timeout: 5 });
+                // Awaited rather than detached. Two reasons, both measured:
+                // close() documents that it waits for every client opened before
+                // it, "including one still being opened", and a `void`ed end() let
+                // close() return while this one was still shutting down — the doc
+                // comment promised something the code did not do. And if end()
+                // rejects, a detached promise is an unhandled rejection, which on
+                // current Node terminates the process; failing to hang up a
+                // connection during shutdown should not take the process with it.
+                // Raised on PR #6.
+                try {
+                    yield created.end({ timeout: 5 });
+                }
+                catch (e) {
+                    console.warn('failed to hang up a settings connection abandoned at shutdown', e);
+                }
                 throw new Error('the settings store was closed while connecting');
             }
             client = created;
             return created;
-        });
+        }));
         connecting = attempt;
         // A failed import or connect must not stay cached, or the process can
         // never connect again. Clear it only while it is still the current

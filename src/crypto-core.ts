@@ -104,8 +104,16 @@ export const hasEncryptionKey = (): boolean => {
   try {
     masterKey();
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    // Only a key problem answers "no". A bare catch here would also swallow
+    // anything unexpected thrown on the way — a bug added to masterKey later,
+    // say — and report a missing key, sending an operator after the wrong
+    // thing entirely. Raised on PR #6.
+    if (error instanceof EncryptionKeyError) {
+      return false;
+    }
+
+    throw error;
   }
 };
 

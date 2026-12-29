@@ -80,7 +80,7 @@ export const sql = async (): Promise<Sql> => {
     const startedIn = generation;
 
     const attempt: Promise<Sql> = import('postgres').then(
-      ({ default: postgres }) => {
+      async ({ default: postgres }) => {
         const created = postgres(url, {
           // One connection per function instance. Point DATABASE_URL at the
           // provider's pooled endpoint (pgbouncer) rather than raising this:
@@ -101,7 +101,23 @@ export const sql = async (): Promise<Sql> => {
         // instead: whoever asked can ask again, and will get a connection from
         // the current generation.
         if (startedIn !== generation) {
-          void created.end({ timeout: 5 });
+          // Awaited rather than detached. Two reasons, both measured:
+          // close() documents that it waits for every client opened before
+          // it, "including one still being opened", and a `void`ed end() let
+          // close() return while this one was still shutting down — the doc
+          // comment promised something the code did not do. And if end()
+          // rejects, a detached promise is an unhandled rejection, which on
+          // current Node terminates the process; failing to hang up a
+          // connection during shutdown should not take the process with it.
+          // Raised on PR #6.
+          try {
+            await created.end({ timeout: 5 });
+          } catch (e) {
+            console.warn(
+              'failed to hang up a settings connection abandoned at shutdown',
+              e,
+            );
+          }
 
           throw new Error('the settings store was closed while connecting');
         }

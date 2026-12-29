@@ -14,6 +14,7 @@
 const created: string[] = [];
 const ended: string[] = [];
 let opened = 0;
+let failEnd = false;
 
 // Each client gets its own id, so a test can say which one was ended rather
 // than only how many were.
@@ -32,6 +33,10 @@ jest.mock('postgres', () => ({
 
     client.end = async () => {
       ended.push(id);
+
+      if (failEnd) {
+        throw new Error(`end failed for ${id}`);
+      }
     };
 
     return client;
@@ -121,5 +126,45 @@ describe('closing the settings store', () => {
     // And closing again ends that one too, leaving nothing behind.
     await store.close();
     expect(created.filter((c) => !ended.includes(c))).toHaveLength(0);
+  });
+
+  /**
+   * A client abandoned at shutdown is hung up before close() returns, and a
+   * failure to hang it up does not escape.
+   *
+   * end() used to be called without await and without a catch. close()
+   * therefore returned while the abandoned client was still shutting down,
+   * contradicting its own doc comment, and a rejection from end() became an
+   * unhandled rejection — which terminates the process on current Node.
+   * Failing to hang up a connection during shutdown should not do that.
+   * Raised on PR #6.
+   */
+  test('an abandoned client that fails to hang up does not escape', async () => {
+    process.env.DATABASE_URL = URL;
+    failEnd = true;
+
+    const unhandled: unknown[] = [];
+    const onUnhandled = (e: unknown) => unhandled.push(e);
+    process.on('unhandledRejection', onUnhandled);
+
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    try {
+      const opening = store.sql();
+
+      await store.close();
+
+      await expect(opening).rejects.toThrow(/closed while connecting/);
+
+      // Let any detached rejection surface before asserting none did.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(unhandled).toEqual([]);
+      expect(warn).toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+      warn.mockRestore();
+      failEnd = false;
+    }
   });
 });
