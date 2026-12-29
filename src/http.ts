@@ -302,7 +302,18 @@ export const sendHtml = (
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   // The settings page shows whether a key is set; never let it be cached.
   res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('Referrer-Policy', 'no-referrer');
+  // same-origin, NOT no-referrer. Per Fetch, a request whose referrer policy
+  // is no-referrer has its Origin header serialized as "null" — including a
+  // plain same-origin form POST. api/settings/key.ts compares Origin against
+  // this deployment's origin, so no-referrer made every save fail as a
+  // cross-site request, on every browser, for every customer. Measured in
+  // Chromium while debugging the first real sign-in: no-referrer sent
+  // "Origin: null"; same-origin sent the real origin.
+  //
+  // same-origin keeps the privacy property that mattered. The referrer is
+  // sent only to this origin and never to another, so following the sign-in
+  // form to github.com still leaks nothing, exactly as before.
+  res.setHeader('Referrer-Policy', 'same-origin');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.end(html);

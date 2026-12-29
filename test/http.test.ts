@@ -1,7 +1,7 @@
 import { Readable } from 'node:stream';
 import type { IncomingMessage } from 'node:http';
 
-import { baseUrl, readForm } from '../src/http';
+import { baseUrl, readForm, sendHtml } from '../src/http';
 
 /** A request whose body is still in the stream, as on a plain Node server. */
 const streamed = (body: string): IncomingMessage =>
@@ -156,5 +156,44 @@ describe('baseUrl on Vercel', () => {
 
   test('neither variable set falls back to the request host', () => {
     expect(baseUrl(req)).toBe('https://ignored.example');
+  });
+});
+
+describe('sendHtml headers', () => {
+  const sent = () => {
+    const headers: Record<string, string> = {};
+    const res = {
+      statusCode: 0,
+      setHeader: (k: string, v: string) => {
+        headers[k] = v;
+      },
+      end: () => undefined,
+    } as unknown as Parameters<typeof sendHtml>[0];
+
+    sendHtml(res, 200, '<p>hi</p>');
+
+    return headers;
+  };
+
+  /**
+   * The settings form POSTs to the same origin, and api/settings/key.ts
+   * compares the arriving Origin against this deployment's origin. Per Fetch,
+   * a document whose referrer policy is no-referrer has the Origin header of
+   * its non-GET requests serialized as "null", so that policy silently broke
+   * every save for every customer until it was found during the first real
+   * sign-in. Measured in Chromium: no-referrer sent "Origin: null";
+   * same-origin sent the real origin.
+   */
+  test('the referrer policy does not null out the Origin header', () => {
+    expect(sent()['Referrer-Policy']).toBe('same-origin');
+    expect(sent()['Referrer-Policy']).not.toBe('no-referrer');
+  });
+
+  test('the other hardening headers are still set', () => {
+    const headers = sent();
+
+    expect(headers['Cache-Control']).toBe('no-store');
+    expect(headers['X-Content-Type-Options']).toBe('nosniff');
+    expect(headers['X-Frame-Options']).toBe('DENY');
   });
 });
