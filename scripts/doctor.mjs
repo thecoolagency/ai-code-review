@@ -103,6 +103,24 @@ if (missing.length === required.length) {
   process.exit(1);
 }
 
+// Without a store there is no settings page to store anything in, so the
+// question this script asks — can a customer save a key? — has the answer no,
+// whatever else is set. Reported as a failure rather than inferred from the
+// absence of other failures: the first version of this script printed "Ready:
+// a customer can sign in and store a key" in exactly this case, which is the
+// kind of false pass it exists to prevent.
+if (!process.env.DATABASE_URL?.trim()) {
+  record(
+    'fail',
+    'no settings store',
+    'DATABASE_URL is not set, so there is no settings page and no customer ' +
+      'can\nstore a key. That is correct for the GitHub Action and for a ' +
+      'single-tenant\ndeployment serving one shared OPENAI_API_KEY — but ' +
+      'such a deployment is not\nwhat this check is for, and the rest of ' +
+      'what follows is checked in isolation.',
+  );
+}
+
 // ---- live: does the encryption key actually work? -------------------------
 
 console.log('\nEncryption');
@@ -249,6 +267,14 @@ if (!process.env.DATABASE_URL?.trim()) {
 
 console.log('\nGitHub App');
 
+// The App supports GitHub Enterprise Server through GITHUB_API_URL (see
+// src/github-auth.ts and the variable table in the README). Resolving it the
+// same way here, so this does not quietly check github.com while the App
+// talks to an Enterprise instance.
+const apiBase = (process.env.GITHUB_API_URL || 'https://api.github.com')
+  .trim()
+  .replace(/\/$/, '');
+
 const appId = process.env.APP_ID?.trim();
 const privateKey = process.env.PRIVATE_KEY?.trim();
 
@@ -291,7 +317,7 @@ if (!appId || !privateKey) {
       .replace(/\//g, '_')
       .replace(/=+$/, '');
 
-    const res = await fetch('https://api.github.com/app', {
+    const res = await fetch(`${apiBase}/app`, {
       headers: {
         authorization: `Bearer ${unsigned}.${signature}`,
         accept: 'application/vnd.github+json',
@@ -307,7 +333,11 @@ if (!appId || !privateKey) {
       );
     } else {
       const app = await res.json();
-      record('ok', 'identified', `${app.slug} (app id ${app.id})`);
+      record(
+        'ok',
+        'identified',
+        `${app.slug} (app id ${app.id}) on ${apiBase}`,
+      );
 
       const perms = app.permissions ?? {};
       const events = app.events ?? [];
@@ -370,7 +400,7 @@ if (!appId || !privateKey) {
       );
 
       const installs = await fetch(
-        'https://api.github.com/app/installations?per_page=100',
+        `${apiBase}/app/installations?per_page=100`,
         {
           headers: {
             authorization: `Bearer ${unsigned}.${signature}`,

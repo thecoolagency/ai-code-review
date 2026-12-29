@@ -95,6 +95,45 @@ describe('configuration coherence', () => {
       ]);
     });
 
+    /**
+     * The shared key is a documented escape hatch for single-tenant
+     * deployments, so neither of these is an error — but a store plus an
+     * accepted shared key is a multi-tenant deployment billing every
+     * customer's reviews to one account, which is the most expensive thing to
+     * leave on by accident. Raised on PR #6.
+     */
+    test('an accepted shared key alongside the store is a warning', () => {
+      expect(
+        levels({ OPENAI_API_KEY: 'sk-shared', ALLOW_SHARED_KEY: 'true' }),
+      ).toEqual(['warning:ALLOW_SHARED_KEY']);
+    });
+
+    test('the accepted-shared-key message says who gets billed', () => {
+      const [problem] = configProblems(
+        env({ OPENAI_API_KEY: 'sk-shared', ALLOW_SHARED_KEY: 'true' }),
+      );
+
+      expect(problem.message).toMatch(/bill its reviews to that one account/);
+    });
+
+    // Set but not accepted is the safe behaviour, and not obviously what the
+    // operator expected, so it is said rather than left implicit.
+    test('a shared key that is set but ignored is a warning', () => {
+      expect(levels({ OPENAI_API_KEY: 'sk-shared' })).toEqual([
+        'warning:OPENAI_API_KEY',
+      ]);
+    });
+
+    test('ALLOW_SHARED_KEY only counts when it is exactly true', () => {
+      expect(
+        levels({ OPENAI_API_KEY: 'sk-shared', ALLOW_SHARED_KEY: 'yes' }),
+      ).toEqual(['warning:OPENAI_API_KEY']);
+    });
+
+    test('no shared key means no shared-key warning', () => {
+      expect(levels({ ALLOW_SHARED_KEY: 'true' })).toEqual([]);
+    });
+
     test('a missing base URL is a warning, not an error', () => {
       expect(levels({ APP_BASE_URL: undefined })).toEqual([
         'warning:APP_BASE_URL',

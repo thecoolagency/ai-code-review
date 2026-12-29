@@ -19,8 +19,10 @@ your key. You can also set a maximum diff size and a list of paths to skip
 there.
 
 The key is encrypted before it is stored, is never displayed again, and is
-deleted when the App is uninstalled. Organization installations are
-configurable by organization owners only.
+deleted when the App is uninstalled — see
+[what that guarantees](#what-uninstalling-guarantees), which is less than it
+sounds if the database is unreachable at that moment. Organization
+installations are configurable by organization owners only.
 
 If you use the **GitHub Action** rather than the App, set `OPENAI_API_KEY` as
 an Actions secret and pass it through `env` in the workflow instead; the
@@ -118,6 +120,8 @@ per-repository key.
 > rotating it is a deliberate reset, not a routine operation. The App fails
 > closed rather than reviewing with the wrong key, so the visible symptom is
 > reviews stopping, not reviews going to the wrong account.
+
+#### What uninstalling guarantees
 
 A stored key is deleted when the App receives GitHub's uninstall event for that
 installation. If that deletion fails, the App answers 500 so GitHub records the

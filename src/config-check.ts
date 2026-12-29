@@ -124,6 +124,36 @@ export const configProblems = (
     });
   }
 
+  // A store plus an accepted shared key is a multi-tenant deployment billing
+  // every customer's reviews to one account. The escape hatch is documented
+  // and deliberate — single-tenant deployments want exactly this — so it is a
+  // warning, not an error. It is also the most expensive thing to leave on by
+  // accident, which is why it is said out loud rather than left implicit.
+  if (isSet(env.OPENAI_API_KEY) && env.ALLOW_SHARED_KEY === 'true') {
+    problems.push({
+      level: 'warning',
+      variable: 'ALLOW_SHARED_KEY',
+      message:
+        'DATABASE_URL, OPENAI_API_KEY and ALLOW_SHARED_KEY=true are all set. ' +
+        'Every installation without its own stored key will bill its reviews ' +
+        'to that one account. Intended only for a single-tenant deployment.',
+    });
+  }
+
+  // Set but not accepted: the shared key is ignored here, which is the safe
+  // behaviour but not obviously what the operator expected.
+  if (isSet(env.OPENAI_API_KEY) && env.ALLOW_SHARED_KEY !== 'true') {
+    problems.push({
+      level: 'warning',
+      variable: 'OPENAI_API_KEY',
+      message:
+        'OPENAI_API_KEY is set but ignored, because DATABASE_URL is set and ' +
+        'ALLOW_SHARED_KEY is not true. Installations without a stored key ' +
+        'get the comment pointing at the settings page, not this key. Unset ' +
+        'it to make that explicit.',
+    });
+  }
+
   if (!isSet(env.APP_BASE_URL)) {
     problems.push({
       level: 'warning',
