@@ -40,13 +40,26 @@ export const masterKey = (): Buffer => {
     throw new EncryptionKeyError('ENCRYPTION_KEY is not set');
   }
 
-  let decoded: Buffer;
-
-  try {
-    decoded = Buffer.from(configured, 'base64');
-  } catch {
-    throw new EncryptionKeyError('ENCRYPTION_KEY is not valid base64');
+  // Buffer.from(x, 'base64') never throws: it silently drops characters
+  // outside the alphabet, so "abc!!def" decodes as "abcdef" and a key with a
+  // stray character in it can still come out the right length and be accepted
+  // as a different key. Checking the alphabet is what makes that loud. Both
+  // the standard and URL-safe alphabets are allowed, with or without padding,
+  // because an operator may paste either and both decode correctly.
+  //
+  // What this cannot catch: a typo that is itself valid base64 of the right
+  // length. That is a legitimate 32-byte key, just not the right one, and no
+  // amount of validation distinguishes it from the intended one — it shows up
+  // as every stored row failing to decrypt. Hence the rotation warning in the
+  // README rather than a promise of safety here.
+  if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(configured.trim())) {
+    throw new EncryptionKeyError(
+      'ENCRYPTION_KEY is not base64: it contains characters outside the ' +
+        'alphabet, which would be silently dropped',
+    );
   }
+
+  const decoded = Buffer.from(configured.trim(), 'base64');
 
   if (decoded.length !== KEY_LENGTH) {
     throw new EncryptionKeyError(
@@ -73,8 +86,11 @@ export const hasEncryptionKey = (): boolean => {
  * session cookie. A session is not stored per row, but passing a distinct
  * context keeps a session envelope from being accepted as a stored key, or
  * the other way round.
+ *
+ * The id is a number rather than `number | string` so that 1 and "1" cannot
+ * produce the same context from two call sites that disagree about the type.
  */
-export const installationKey = (installationId: number | string): string =>
+export const installationKey = (installationId: number): string =>
   `installation:${installationId}:openai_api_key`;
 
 export const SESSION = 'session';

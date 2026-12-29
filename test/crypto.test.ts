@@ -128,6 +128,65 @@ describe('crypto', () => {
       expect(hasEncryptionKey()).toBe(true);
       expect(decrypt(encrypt('sk-generated', CTX), CTX)).toBe('sk-generated');
     });
+
+    /**
+     * Buffer.from(x, 'base64') drops characters outside the alphabet instead
+     * of throwing, so a key with a stray character in it used to decode to a
+     * different key of the right length and be accepted. Only the alphabet
+     * check makes that loud.
+     */
+    test('rejects a key with characters outside the base64 alphabet', () => {
+      const valid = generateEncryptionKey();
+      process.env.ENCRYPTION_KEY = valid.slice(0, 20) + '!!' + valid.slice(20);
+
+      // Still 32 bytes once the junk is dropped, so the length check passes
+      // and this is the only thing standing between the operator and a
+      // silently wrong key.
+      expect(Buffer.from(process.env.ENCRYPTION_KEY, 'base64')).toHaveLength(
+        32,
+      );
+      expect(() => encrypt('x', CTX)).toThrow(/outside the alphabet/);
+      expect(hasEncryptionKey()).toBe(false);
+    });
+
+    test.each([
+      ['url-safe alphabet', (raw: Buffer) => raw.toString('base64url')],
+      [
+        'no padding',
+        (raw: Buffer) => raw.toString('base64').replace(/=+$/, ''),
+      ],
+      ['trailing newline', (raw: Buffer) => `${raw.toString('base64')}\n`],
+    ])('accepts a valid key written with %s', (_name, encode) => {
+      // An operator may paste any of these and all decode to the same bytes;
+      // rejecting them would be a false alarm.
+      const raw = Buffer.from(generateEncryptionKey(), 'base64');
+      process.env.ENCRYPTION_KEY = encode(raw);
+
+      expect(hasEncryptionKey()).toBe(true);
+      expect(decrypt(encrypt('sk-variant', CTX), CTX)).toBe('sk-variant');
+    });
+
+    /**
+     * The limit of what validation can do, recorded so nobody reads the checks
+     * above as a guarantee: a typo that is itself valid base64 of the right
+     * length is a legitimate key, just not the intended one. It is accepted,
+     * and shows up as every stored row failing to decrypt.
+     */
+    test('cannot detect a typo that is itself a valid key', () => {
+      const valid = generateEncryptionKey();
+      const typo =
+        valid.slice(0, 10) + (valid[10] === 'A' ? 'B' : 'A') + valid.slice(11);
+
+      process.env.ENCRYPTION_KEY = typo;
+      expect(hasEncryptionKey()).toBe(true);
+
+      const sealed = encrypt('sk-customer', CTX);
+
+      // The damage surfaces here instead: the real key cannot read what the
+      // typo'd one wrote.
+      process.env.ENCRYPTION_KEY = valid;
+      expect(() => decrypt(sealed, CTX)).toThrow();
+    });
   });
 
   describe('safeEqual', () => {

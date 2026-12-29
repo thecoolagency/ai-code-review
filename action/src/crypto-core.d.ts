@@ -40,6 +40,9 @@ export declare const hasEncryptionKey: () => boolean;
  * session cookie. A session is not stored per row, but passing a distinct
  * context keeps a session envelope from being accepted as a stored key, or
  * the other way round.
+ *
+ * The id is a number rather than `number | string` so that 1 and "1" cannot
+ * produce the same context from two call sites that disagree about the type.
  */
-export declare const installationKey: (installationId: number | string) => string;
+export declare const installationKey: (installationId: number) => string;
 export declare const SESSION = "session";

@@ -59,10 +59,14 @@ export const generateEncryptionKey = (): string =>
   randomBytes(KEY_LENGTH).toString('base64');
 
 /**
- * Constant-time string comparison, for signed cookies and state parameters.
+ * Compare two secrets without leaking their contents through timing.
  *
- * timingSafeEqual throws on length mismatch, which would itself leak length,
- * so unequal lengths are compared against a same-length buffer first.
+ * timingSafeEqual throws on a length mismatch, so unequal lengths are
+ * compared against a same-length buffer and then rejected. That avoids the
+ * exception; it does not hide the length. The early return is itself
+ * observable, so callers must not treat the length of either value as
+ * secret — true of the fixed-length cookies and state parameters this is
+ * used for. Inputs are compared as utf8 bytes.
  */
 export const safeEqual = (a: string, b: string): boolean => {
   const left = Buffer.from(a, 'utf8');
