@@ -344,7 +344,7 @@ export const robot = (app: Probot) => {
       const config = await loadConfig(context);
 
       if (!config) {
-        console.log('Chat initialized failed');
+        console.log('no review configuration available for this installation');
         return 'no chat';
       }
 

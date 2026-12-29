@@ -22,8 +22,10 @@ The key is encrypted at rest in the App's database, is never displayed again
 by the App, and is deleted from the live database when GitHub's uninstall
 webhook is processed successfully — see
 [what that guarantees](#what-uninstalling-guarantees), which is less than it
-sounds if the database is unreachable at that moment. Organization
-installations are configurable by organization owners only.
+sounds if the database is unreachable at that moment. An installation on a personal
+account is configurable by that account's owner; an organization's is
+configurable only by its owners, checked against GitHub's membership API
+(`role: admin`, which is what that API calls an owner).
 
 If you use the **GitHub Action** rather than the App, there is no settings
 page: set `OPENAI_API_KEY` as an Actions secret and pass it through `env`.
@@ -41,11 +43,19 @@ jobs:
       contents: read
       pull-requests: write
     steps:
-      - uses: thecoolagency/ai-code-review@main
+      # Pin to a commit SHA, not a branch: this step is handed your OpenAI key
+      # and a write-scoped token, and @main is whatever landed there last.
+      - uses: thecoolagency/ai-code-review@<commit-sha>
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
 ```
+
+Pull requests from forks will not get a review this way: GitHub withholds
+repository secrets from `pull_request` runs on forks, so `OPENAI_API_KEY` is
+not there to use. Do not reach for `pull_request_target` to get around it —
+that event runs with a write-scoped token in the base repository's context,
+and pairing it with a fork's code is how workflows get compromised.
 
 ### Start using
 
@@ -97,16 +107,16 @@ new path, since that is the one GitHub reports.
 
 ### Hosting the App
 
-| Variable                                   | Description                                                                                                                                                                                                                                                                                                                              |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `APP_ID`, `PRIVATE_KEY`, `WEBHOOK_SECRET`  | The GitHub App's own credentials, read by Probot.                                                                                                                                                                                                                                                                                        |
-| `DATABASE_URL`                             | Postgres holding per-installation settings. Setting this puts the deployment in multi-tenant mode. Use the provider's **pooled** connection string.                                                                                                                                                                                      |
-| `ENCRYPTION_KEY`                           | 32 random **bytes**, base64 — a 44-character string ending in `=`, not 32 characters. Encrypts stored API keys and the session cookie. Generate with `npm run generate-key`. **Back this up — see below.**                                                                                                                               |
-| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | The App's OAuth credentials, for signing in to the settings page.                                                                                                                                                                                                                                                                        |
-| `APP_BASE_URL`                             | The deployment's public origin, e.g. `https://example.vercel.app`. Used to build the OAuth redirect and to link to the settings page from comments. Inferred from `VERCEL_PROJECT_PRODUCTION_URL` when unset, which is the project's stable production domain. Set it explicitly if the App is reached on a domain that is not that one. |
-| `OPENAI_API_KEY`                           | A single shared key. **See the warning below.**                                                                                                                                                                                                                                                                                          |
-| `ALLOW_SHARED_KEY`                         | Set to `true` to permit `OPENAI_API_KEY` even when `DATABASE_URL` is set.                                                                                                                                                                                                                                                                |
-| `GITHUB_API_URL`, `GITHUB_SERVER_URL`      | Point the App at a GitHub Enterprise Server instance.                                                                                                                                                                                                                                                                                    |
+| Variable                                   | Description                                                                                                                                                                                                                                                                                                                                                                                     |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `APP_ID`, `PRIVATE_KEY`, `WEBHOOK_SECRET`  | The GitHub App's own credentials, read by Probot.                                                                                                                                                                                                                                                                                                                                               |
+| `DATABASE_URL`                             | Postgres holding per-installation settings. Setting this puts the deployment in multi-tenant mode. Use the provider's **pooled** connection string.                                                                                                                                                                                                                                             |
+| `ENCRYPTION_KEY`                           | 32 random **bytes**, base64 — a 44-character string ending in `=`, not 32 characters. Encrypts stored API keys and the session cookie. Generate with `npm run generate-key`. **Back this up — see below.**                                                                                                                                                                                      |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | The App's OAuth credentials, for signing in to the settings page.                                                                                                                                                                                                                                                                                                                               |
+| `APP_BASE_URL`                             | The deployment's public origin, e.g. `https://example.vercel.app`. Used to build the OAuth redirect and to link to the settings page from comments. Inferred from `VERCEL_PROJECT_PRODUCTION_URL` when unset, which is the project's stable production domain. Set it explicitly if the App is reached on a domain that is not that one. **Sign-in only works on this one origin** — see below. |
+| `OPENAI_API_KEY`                           | A single shared key. **See the warning below.**                                                                                                                                                                                                                                                                                                                                                 |
+| `ALLOW_SHARED_KEY`                         | Set to `true` to permit `OPENAI_API_KEY` even when `DATABASE_URL` is set.                                                                                                                                                                                                                                                                                                                       |
+| `GITHUB_API_URL`, `GITHUB_SERVER_URL`      | Point the App at a GitHub Enterprise Server instance.                                                                                                                                                                                                                                                                                                                                           |
 
 > **Do not set `OPENAI_API_KEY` on a multi-tenant deployment.** It would bill
 > every installation's reviews to one account. When `DATABASE_URL` is set the
@@ -151,6 +161,19 @@ per-repository key.
 > rotating it is a deliberate reset, not a routine operation. The App fails
 > closed rather than reviewing with the wrong key, so the visible symptom is
 > reviews stopping, not reviews going to the wrong account.
+
+#### Sign-in only works on the canonical origin
+
+The OAuth state cookie is host-only, and GitHub returns the user to the single
+Callback URL registered on the App. A sign-in started on any other hostname —
+a Vercel preview, an alternate domain — writes its cookie on that host and
+would be sent back to the canonical one, where the cookie does not exist, so
+the callback rejects it. `/api/auth/login` detects the mismatch and says so
+instead of spending the round trip.
+
+This is a constraint, not a bug to work around: register one Callback URL,
+set `APP_BASE_URL` to that origin, and send customers there. Previews cannot
+sign in.
 
 #### What encryption does and does not cover
 

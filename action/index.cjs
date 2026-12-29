@@ -198712,13 +198712,6 @@ const crypto_core_VERSION = 'v1';
 class EncryptionKeyError extends Error {
 }
 /**
- * The master key, decoded from base64.
- *
- * Read on each call rather than at module load so that a process can start
- * (and serve the webhook with an env-var key) even when no master key is
- * configured; only the paths that actually touch stored keys fail.
- */
-/**
  * Decode a candidate master key, or say why it cannot be one.
  *
  * Takes the value rather than reading the environment, so a caller holding a
@@ -198752,6 +198745,13 @@ const decodeMasterKey = (configured, name = 'ENCRYPTION_KEY') => {
     }
     return decoded;
 };
+/**
+ * The master key, decoded from base64.
+ *
+ * Read on each call rather than at module load so that a process can start
+ * (and serve the webhook with an env-var key) even when no master key is
+ * configured; only the paths that actually touch stored keys fail.
+ */
 const masterKey = () => decodeMasterKey(process.env.ENCRYPTION_KEY);
 const hasEncryptionKey = () => {
     try {
@@ -199057,7 +199057,10 @@ let connecting = null;
  * about to use. Raised by a reviewer on PR #6; reproduced before fixing.
  */
 let generation = 0;
-const isConfigured = () => Boolean(process.env.DATABASE_URL);
+// Trimmed, to agree with config-check's notion of "set". Without it
+// DATABASE_URL=" " made the preflight report no database while this said
+// there was one and handed postgres(" ") to the driver. Raised on PR #6.
+const isConfigured = () => { var _a; return Boolean((_a = process.env.DATABASE_URL) === null || _a === void 0 ? void 0 : _a.trim()); };
 /**
  * The driver is imported on first use, not at module load.
  *
@@ -199526,7 +199529,7 @@ const robot = (app) => {
         }
         const config = yield loadConfig(context);
         if (!config) {
-            console.log('Chat initialized failed');
+            console.log('no review configuration available for this installation');
             return 'no chat';
         }
         const { chat, maxPatchLength, ignoreList } = config;

@@ -28,13 +28,6 @@ export const VERSION = 'v1';
 export class EncryptionKeyError extends Error {}
 
 /**
- * The master key, decoded from base64.
- *
- * Read on each call rather than at module load so that a process can start
- * (and serve the webhook with an env-var key) even when no master key is
- * configured; only the paths that actually touch stored keys fail.
- */
-/**
  * Decode a candidate master key, or say why it cannot be one.
  *
  * Takes the value rather than reading the environment, so a caller holding a
@@ -80,6 +73,13 @@ export const decodeMasterKey = (
   return decoded;
 };
 
+/**
+ * The master key, decoded from base64.
+ *
+ * Read on each call rather than at module load so that a process can start
+ * (and serve the webhook with an env-var key) even when no master key is
+ * configured; only the paths that actually touch stored keys fail.
+ */
 export const masterKey = (): Buffer =>
   decodeMasterKey(process.env.ENCRYPTION_KEY);
 

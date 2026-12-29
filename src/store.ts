@@ -41,7 +41,11 @@ let connecting: Promise<Sql> | null = null;
  */
 let generation = 0;
 
-export const isConfigured = (): boolean => Boolean(process.env.DATABASE_URL);
+// Trimmed, to agree with config-check's notion of "set". Without it
+// DATABASE_URL=" " made the preflight report no database while this said
+// there was one and handed postgres(" ") to the driver. Raised on PR #6.
+export const isConfigured = (): boolean =>
+  Boolean(process.env.DATABASE_URL?.trim());
 
 /**
  * The driver is imported on first use, not at module load.
