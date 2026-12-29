@@ -34,11 +34,20 @@ export class EncryptionKeyError extends Error {}
  * (and serve the webhook with an env-var key) even when no master key is
  * configured; only the paths that actually touch stored keys fail.
  */
-export const masterKey = (): Buffer => {
-  const configured = process.env.ENCRYPTION_KEY;
-
-  if (!configured) {
-    throw new EncryptionKeyError('ENCRYPTION_KEY is not set');
+/**
+ * Decode a candidate master key, or say why it cannot be one.
+ *
+ * Takes the value rather than reading the environment, so a caller holding a
+ * key from somewhere else — a preflight check validating a deployment's
+ * configuration, say — gets a verdict on the key it is actually holding.
+ * masterKey() is this applied to ENCRYPTION_KEY.
+ */
+export const decodeMasterKey = (
+  configured: string | undefined,
+  name = 'ENCRYPTION_KEY',
+): Buffer => {
+  if (!configured || configured.trim() === '') {
+    throw new EncryptionKeyError(`${name} is not set`);
   }
 
   // Buffer.from(x, 'base64') never throws: it silently drops characters
@@ -55,7 +64,7 @@ export const masterKey = (): Buffer => {
   // README rather than a promise of safety here.
   if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(configured.trim())) {
     throw new EncryptionKeyError(
-      'ENCRYPTION_KEY is not base64: it contains characters outside the ' +
+      `${name} is not base64: it contains characters outside the ` +
         'alphabet, which would be silently dropped',
     );
   }
@@ -64,12 +73,15 @@ export const masterKey = (): Buffer => {
 
   if (decoded.length !== KEY_LENGTH) {
     throw new EncryptionKeyError(
-      `ENCRYPTION_KEY must decode to ${KEY_LENGTH} bytes, got ${decoded.length}`,
+      `${name} must decode to ${KEY_LENGTH} bytes, got ${decoded.length}`,
     );
   }
 
   return decoded;
 };
+
+export const masterKey = (): Buffer =>
+  decodeMasterKey(process.env.ENCRYPTION_KEY);
 
 export const hasEncryptionKey = (): boolean => {
   try {

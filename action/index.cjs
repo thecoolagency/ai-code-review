@@ -185751,7 +185751,7 @@ function wrappy (fn, cb) {
 
 /***/ }),
 
-/***/ 95170:
+/***/ 52002:
 /***/ ((__unused_webpack_module, __webpack_exports__, __nccwpck_require__) => {
 
 "use strict";
@@ -198683,6 +198683,216 @@ ${patch}
     }
 }
 
+;// CONCATENATED MODULE: ./src/crypto-core.ts
+/**
+ * Envelope encryption for customer API keys: the parts both the read and the
+ * write path need.
+ *
+ * Keys are encrypted with AES-256-GCM under a master key held in the
+ * ENCRYPTION_KEY environment variable, never in the database. GCM is
+ * authenticated, so a row tampered with in the database fails to decrypt
+ * rather than yielding attacker-chosen plaintext.
+ *
+ * Every envelope is also bound to where it is stored, by passing that as
+ * additional authenticated data. Authentication alone says a ciphertext was
+ * produced under the master key; it does not say it belongs in the row it was
+ * read from. Without this, a key copied from one installation's row into
+ * another's would decrypt cleanly there, and that installation would bill its
+ * reviews to the first customer's account. The context is required rather
+ * than optional so that a new call site cannot silently omit it.
+ *
+ * Nothing here calls node:crypto. That is deliberate: see crypto-write.ts for
+ * why the cipher calls are split across two modules.
+ */
+const ALGORITHM = 'aes-256-gcm';
+const IV_LENGTH = 12; // 96 bits, the size GCM is specified for
+const KEY_LENGTH = 32; // 256 bits
+const TAG_LENGTH = 16; // GCM's full tag; a shorter one weakens it
+const crypto_core_VERSION = 'v1';
+class EncryptionKeyError extends Error {
+}
+/**
+ * The master key, decoded from base64.
+ *
+ * Read on each call rather than at module load so that a process can start
+ * (and serve the webhook with an env-var key) even when no master key is
+ * configured; only the paths that actually touch stored keys fail.
+ */
+/**
+ * Decode a candidate master key, or say why it cannot be one.
+ *
+ * Takes the value rather than reading the environment, so a caller holding a
+ * key from somewhere else — a preflight check validating a deployment's
+ * configuration, say — gets a verdict on the key it is actually holding.
+ * masterKey() is this applied to ENCRYPTION_KEY.
+ */
+const decodeMasterKey = (configured, name = 'ENCRYPTION_KEY') => {
+    if (!configured || configured.trim() === '') {
+        throw new EncryptionKeyError(`${name} is not set`);
+    }
+    // Buffer.from(x, 'base64') never throws: it silently drops characters
+    // outside the alphabet, so "abc!!def" decodes as "abcdef" and a key with a
+    // stray character in it can still come out the right length and be accepted
+    // as a different key. Checking the alphabet is what makes that loud. Both
+    // the standard and URL-safe alphabets are allowed, with or without padding,
+    // because an operator may paste either and both decode correctly.
+    //
+    // What this cannot catch: a typo that is itself valid base64 of the right
+    // length. That is a legitimate 32-byte key, just not the right one, and no
+    // amount of validation distinguishes it from the intended one — it shows up
+    // as every stored row failing to decrypt. Hence the rotation warning in the
+    // README rather than a promise of safety here.
+    if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(configured.trim())) {
+        throw new EncryptionKeyError(`${name} is not base64: it contains characters outside the ` +
+            'alphabet, which would be silently dropped');
+    }
+    const decoded = Buffer.from(configured.trim(), 'base64');
+    if (decoded.length !== KEY_LENGTH) {
+        throw new EncryptionKeyError(`${name} must decode to ${KEY_LENGTH} bytes, got ${decoded.length}`);
+    }
+    return decoded;
+};
+const masterKey = () => decodeMasterKey(process.env.ENCRYPTION_KEY);
+const hasEncryptionKey = () => {
+    try {
+        masterKey();
+        return true;
+    }
+    catch (_a) {
+        return false;
+    }
+};
+/**
+ * What an envelope is bound to.
+ *
+ * `installationKey` for a stored customer key, `SESSION` for a signed-in
+ * session cookie. A session is not stored per row, but passing a distinct
+ * context keeps a session envelope from being accepted as a stored key, or
+ * the other way round.
+ *
+ * The id is a number rather than `number | string` so that 1 and "1" cannot
+ * produce the same context from two call sites that disagree about the type.
+ */
+const installationKey = (installationId) => `installation:${installationId}:openai_api_key`;
+const SESSION = 'session';
+
+;// CONCATENATED MODULE: ./src/config-check.ts
+
+const isSet = (value) => value !== undefined && value.trim() !== '';
+const configProblems = (env = process.env) => {
+    const problems = [];
+    const hasStore = isSet(env.DATABASE_URL);
+    const hasKey = isSet(env.ENCRYPTION_KEY);
+    const hasId = isSet(env.GITHUB_CLIENT_ID);
+    const hasSecret = isSet(env.GITHUB_CLIENT_SECRET);
+    if (!hasStore) {
+        // No database: this is either the GitHub Action or a deployment running
+        // without the settings feature at all. Flag only the variables that make
+        // no sense on their own, so the Action stays quiet.
+        if (hasKey) {
+            problems.push({
+                level: 'warning',
+                variable: 'ENCRYPTION_KEY',
+                message: 'ENCRYPTION_KEY is set but DATABASE_URL is not, so there is nothing ' +
+                    'to encrypt. The settings page is disabled and no customer can ' +
+                    'store a key.',
+            });
+        }
+        if (hasId || hasSecret) {
+            problems.push({
+                level: 'warning',
+                variable: 'DATABASE_URL',
+                message: 'OAuth credentials are set but DATABASE_URL is not. Sign-in would ' +
+                    'succeed and then have nowhere to save a key.',
+            });
+        }
+        return problems;
+    }
+    if (!hasKey) {
+        problems.push({
+            level: 'error',
+            variable: 'ENCRYPTION_KEY',
+            message: 'DATABASE_URL is set but ENCRYPTION_KEY is not. Keys are encrypted ' +
+                'before they are stored, so every read and write of a customer key ' +
+                'will fail. Generate one with: npm run generate-key',
+        });
+    }
+    else {
+        // Set is not the same as usable: the base64 alphabet and the decoded
+        // length both have to hold, because Buffer.from(x, 'base64') silently
+        // drops characters outside the alphabet and a mangled key can still come
+        // out the right size. Validate the value from the env passed in, not from
+        // process.env — otherwise this reports on the ambient key while claiming
+        // to describe the one it was handed.
+        try {
+            decodeMasterKey(env.ENCRYPTION_KEY);
+        }
+        catch (e) {
+            problems.push({
+                level: 'error',
+                variable: 'ENCRYPTION_KEY',
+                message: `ENCRYPTION_KEY is set but unusable: ${e instanceof Error ? e.message : String(e)}. It must be ${KEY_LENGTH} random bytes, base64. Generate one ` +
+                    'with: npm run generate-key',
+            });
+        }
+    }
+    // Both or neither. One without the other is always a half-finished step on
+    // the App's settings page — most often the secret, which does not exist
+    // until it is explicitly created and is not the App's private key.
+    if (hasId !== hasSecret) {
+        problems.push({
+            level: 'error',
+            variable: hasId ? 'GITHUB_CLIENT_SECRET' : 'GITHUB_CLIENT_ID',
+            message: hasId
+                ? 'GITHUB_CLIENT_ID is set but GITHUB_CLIENT_SECRET is not. The ' +
+                    'secret is created on the App settings page and shown once; it is ' +
+                    'not the App private key.'
+                : 'GITHUB_CLIENT_SECRET is set but GITHUB_CLIENT_ID is not.',
+        });
+    }
+    else if (!hasId) {
+        problems.push({
+            level: 'error',
+            variable: 'GITHUB_CLIENT_ID',
+            message: 'DATABASE_URL is set but the OAuth credentials are not. Nobody can ' +
+                'sign in to the settings page, so no customer can store a key.',
+        });
+    }
+    if (!isSet(env.APP_BASE_URL)) {
+        problems.push({
+            level: 'warning',
+            variable: 'APP_BASE_URL',
+            message: 'APP_BASE_URL is not set, so links and the OAuth redirect are built ' +
+                'from the request Host header. That works behind a single trusted ' +
+                'proxy and breaks confusingly anywhere else — the redirect must also ' +
+                'match a Callback URL registered on the App.',
+        });
+    }
+    return problems;
+};
+/**
+ * Log any problems once, at load.
+ *
+ * Deliberately not fatal. These routes are serverless functions: throwing
+ * here would take down the webhook handler too, so a deployment that cannot
+ * store keys would also stop reviewing pull requests for installations whose
+ * keys are already stored. Logging loudly leaves the working half working.
+ * `npm run doctor` is the fail-loudly version, for use before traffic.
+ */
+const reportConfigProblems = (env = process.env) => {
+    const problems = configProblems(env);
+    for (const problem of problems) {
+        const line = `[config] ${problem.message}`;
+        if (problem.level === 'error') {
+            console.error(line);
+        }
+        else {
+            console.warn(line);
+        }
+    }
+    return problems;
+};
+
 ;// CONCATENATED MODULE: ./src/diff.ts
 const HUNK_HEADER = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 /**
@@ -198725,91 +198935,6 @@ const reviewAnchorLine = (patch) => {
 
 // EXTERNAL MODULE: external "node:crypto"
 var external_node_crypto_ = __nccwpck_require__(6005);
-;// CONCATENATED MODULE: ./src/crypto-core.ts
-/**
- * Envelope encryption for customer API keys: the parts both the read and the
- * write path need.
- *
- * Keys are encrypted with AES-256-GCM under a master key held in the
- * ENCRYPTION_KEY environment variable, never in the database. GCM is
- * authenticated, so a row tampered with in the database fails to decrypt
- * rather than yielding attacker-chosen plaintext.
- *
- * Every envelope is also bound to where it is stored, by passing that as
- * additional authenticated data. Authentication alone says a ciphertext was
- * produced under the master key; it does not say it belongs in the row it was
- * read from. Without this, a key copied from one installation's row into
- * another's would decrypt cleanly there, and that installation would bill its
- * reviews to the first customer's account. The context is required rather
- * than optional so that a new call site cannot silently omit it.
- *
- * Nothing here calls node:crypto. That is deliberate: see crypto-write.ts for
- * why the cipher calls are split across two modules.
- */
-const ALGORITHM = 'aes-256-gcm';
-const IV_LENGTH = 12; // 96 bits, the size GCM is specified for
-const KEY_LENGTH = 32; // 256 bits
-const TAG_LENGTH = 16; // GCM's full tag; a shorter one weakens it
-const crypto_core_VERSION = 'v1';
-class EncryptionKeyError extends Error {
-}
-/**
- * The master key, decoded from base64.
- *
- * Read on each call rather than at module load so that a process can start
- * (and serve the webhook with an env-var key) even when no master key is
- * configured; only the paths that actually touch stored keys fail.
- */
-const masterKey = () => {
-    const configured = process.env.ENCRYPTION_KEY;
-    if (!configured) {
-        throw new EncryptionKeyError('ENCRYPTION_KEY is not set');
-    }
-    // Buffer.from(x, 'base64') never throws: it silently drops characters
-    // outside the alphabet, so "abc!!def" decodes as "abcdef" and a key with a
-    // stray character in it can still come out the right length and be accepted
-    // as a different key. Checking the alphabet is what makes that loud. Both
-    // the standard and URL-safe alphabets are allowed, with or without padding,
-    // because an operator may paste either and both decode correctly.
-    //
-    // What this cannot catch: a typo that is itself valid base64 of the right
-    // length. That is a legitimate 32-byte key, just not the right one, and no
-    // amount of validation distinguishes it from the intended one — it shows up
-    // as every stored row failing to decrypt. Hence the rotation warning in the
-    // README rather than a promise of safety here.
-    if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(configured.trim())) {
-        throw new EncryptionKeyError('ENCRYPTION_KEY is not base64: it contains characters outside the ' +
-            'alphabet, which would be silently dropped');
-    }
-    const decoded = Buffer.from(configured.trim(), 'base64');
-    if (decoded.length !== KEY_LENGTH) {
-        throw new EncryptionKeyError(`ENCRYPTION_KEY must decode to ${KEY_LENGTH} bytes, got ${decoded.length}`);
-    }
-    return decoded;
-};
-const hasEncryptionKey = () => {
-    try {
-        masterKey();
-        return true;
-    }
-    catch (_a) {
-        return false;
-    }
-};
-/**
- * What an envelope is bound to.
- *
- * `installationKey` for a stored customer key, `SESSION` for a signed-in
- * session cookie. A session is not stored per row, but passing a distinct
- * context keeps a session envelope from being accepted as a stored key, or
- * the other way round.
- *
- * The id is a number rather than `number | string` so that 1 and "1" cannot
- * produce the same context from two call sites that disagree about the type.
- */
-const installationKey = (installationId) => `installation:${installationId}:openai_api_key`;
-const SESSION = 'session';
-
 ;// CONCATENATED MODULE: ./src/crypto.ts
 
 
@@ -199068,6 +199193,7 @@ var bot_awaiter = (undefined && undefined.__awaiter) || function (thisArg, _argu
 
 
 
+
 const APP_PAGE = 'https://github.com/apps/codereview-ai-tca';
 /**
  * Where a customer sets their own key. Falls back to the App's GitHub page
@@ -199180,6 +199306,10 @@ const postFallbackComment = (context, filename, body) => {
     });
 };
 const robot = (app) => {
+    // Say so, loudly and once, if the deployment is configured in a way that
+    // cannot work. Every check is conditioned on DATABASE_URL, so this is
+    // silent in the GitHub Action, which has no database and no settings page.
+    reportConfigProblems();
     /**
      * Resolve the key and options for the installation this event belongs to.
      *
@@ -207431,7 +207561,7 @@ var __webpack_exports__ = {};
 // This entry need to be wrapped in an IIFE because it need to be isolated against other modules in the chunk.
 (() => {
 const { run } = __nccwpck_require__(93159);
-const { robot } = __nccwpck_require__(95170);
+const { robot } = __nccwpck_require__(52002);
 
 run(robot);
 

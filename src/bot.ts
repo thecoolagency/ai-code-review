@@ -1,6 +1,7 @@
 import { Context, Probot } from 'probot';
 
 import { Chat } from './chat.js';
+import { reportConfigProblems } from './config-check.js';
 import { reviewAnchorLine } from './diff.js';
 import * as store from './store.js';
 
@@ -162,6 +163,11 @@ const postFallbackComment = (
 };
 
 export const robot = (app: Probot) => {
+  // Say so, loudly and once, if the deployment is configured in a way that
+  // cannot work. Every check is conditioned on DATABASE_URL, so this is
+  // silent in the GitHub Action, which has no database and no settings page.
+  reportConfigProblems();
+
   /**
    * Resolve the key and options for the installation this event belongs to.
    *

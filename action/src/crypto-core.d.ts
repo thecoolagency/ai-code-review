@@ -32,6 +32,15 @@ export declare class EncryptionKeyError extends Error {
  * (and serve the webhook with an env-var key) even when no master key is
  * configured; only the paths that actually touch stored keys fail.
  */
+/**
+ * Decode a candidate master key, or say why it cannot be one.
+ *
+ * Takes the value rather than reading the environment, so a caller holding a
+ * key from somewhere else — a preflight check validating a deployment's
+ * configuration, say — gets a verdict on the key it is actually holding.
+ * masterKey() is this applied to ENCRYPTION_KEY.
+ */
+export declare const decodeMasterKey: (configured: string | undefined, name?: string) => Buffer;
 export declare const masterKey: () => Buffer;
 export declare const hasEncryptionKey: () => boolean;
 /**

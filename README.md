@@ -176,6 +176,25 @@ who takes the deletion promise seriously should run such a job; GitHub
    Personal installations are unaffected — they are matched on account id and
    need no organization permission.
 
+6. Check the result before sending anyone to the settings page:
+
+   ```sh
+   npm run doctor
+   ```
+
+   Run it with the deployment's variables in the environment. It reports
+   whether the variables are coherent, whether `ENCRYPTION_KEY` actually
+   encrypts and decrypts, whether the database is reachable and carries the
+   expected schema, and — if `APP_ID` and `PRIVATE_KEY` are set — whether the
+   App's permissions on GitHub include the ones reviewing and the settings
+   page need, which installations have yet to accept the Members permission,
+   and whether the App is subscribed to the **Pull request** event. It writes
+   nothing, and exits non-zero if anything would stop a customer saving a key.
+
+   Two things it cannot check, because GitHub does not expose them over the
+   API: the Callback URL and the webhook URL. It prints the exact values those
+   must have so they can be compared by eye.
+
 > Adding a permission to an App that is already installed does not take effect
 > on its own: GitHub asks each existing installation's owner to approve it, and
 > until they do, that installation keeps the old set. Expect to re-approve your
