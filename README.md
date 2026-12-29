@@ -18,8 +18,8 @@ comment the bot leaves when no key is set), sign in with GitHub, and paste
 your key. You can also set a maximum diff size and a list of paths to skip
 there.
 
-The key is encrypted before it is stored, is never displayed again, and is
-deleted when the App is uninstalled — see
+The key is encrypted at rest in the App's database, is never displayed again
+by the App, and is deleted when the App is uninstalled — see
 [what that guarantees](#what-uninstalling-guarantees), which is less than it
 sounds if the database is unreachable at that moment. Organization
 installations are configurable by organization owners only.
@@ -78,16 +78,16 @@ new path, since that is the one GitHub reports.
 
 ### Hosting the App
 
-| Variable                                   | Description                                                                                                                                                                                                |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `APP_ID`, `PRIVATE_KEY`, `WEBHOOK_SECRET`  | The GitHub App's own credentials, read by Probot.                                                                                                                                                          |
-| `DATABASE_URL`                             | Postgres holding per-installation settings. Setting this puts the deployment in multi-tenant mode. Use the provider's **pooled** connection string.                                                        |
-| `ENCRYPTION_KEY`                           | 32 random **bytes**, base64 — a 44-character string ending in `=`, not 32 characters. Encrypts stored API keys and the session cookie. Generate with `npm run generate-key`. **Back this up — see below.** |
-| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | The App's OAuth credentials, for signing in to the settings page.                                                                                                                                          |
-| `APP_BASE_URL`                             | The deployment's public origin, e.g. `https://example.vercel.app`. Used to build the OAuth redirect and to link to the settings page from comments. Inferred from `VERCEL_URL` when unset.                 |
-| `OPENAI_API_KEY`                           | A single shared key. **See the warning below.**                                                                                                                                                            |
-| `ALLOW_SHARED_KEY`                         | Set to `true` to permit `OPENAI_API_KEY` even when `DATABASE_URL` is set.                                                                                                                                  |
-| `GITHUB_API_URL`, `GITHUB_SERVER_URL`      | Point the App at a GitHub Enterprise Server instance.                                                                                                                                                      |
+| Variable                                   | Description                                                                                                                                                                                                                                                                                                                              |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `APP_ID`, `PRIVATE_KEY`, `WEBHOOK_SECRET`  | The GitHub App's own credentials, read by Probot.                                                                                                                                                                                                                                                                                        |
+| `DATABASE_URL`                             | Postgres holding per-installation settings. Setting this puts the deployment in multi-tenant mode. Use the provider's **pooled** connection string.                                                                                                                                                                                      |
+| `ENCRYPTION_KEY`                           | 32 random **bytes**, base64 — a 44-character string ending in `=`, not 32 characters. Encrypts stored API keys and the session cookie. Generate with `npm run generate-key`. **Back this up — see below.**                                                                                                                               |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | The App's OAuth credentials, for signing in to the settings page.                                                                                                                                                                                                                                                                        |
+| `APP_BASE_URL`                             | The deployment's public origin, e.g. `https://example.vercel.app`. Used to build the OAuth redirect and to link to the settings page from comments. Inferred from `VERCEL_PROJECT_PRODUCTION_URL` when unset, which is the project's stable production domain. Set it explicitly if the App is reached on a domain that is not that one. |
+| `OPENAI_API_KEY`                           | A single shared key. **See the warning below.**                                                                                                                                                                                                                                                                                          |
+| `ALLOW_SHARED_KEY`                         | Set to `true` to permit `OPENAI_API_KEY` even when `DATABASE_URL` is set.                                                                                                                                                                                                                                                                |
+| `GITHUB_API_URL`, `GITHUB_SERVER_URL`      | Point the App at a GitHub Enterprise Server instance.                                                                                                                                                                                                                                                                                    |
 
 > **Do not set `OPENAI_API_KEY` on a multi-tenant deployment.** It would bill
 > every installation's reviews to one account. When `DATABASE_URL` is set the
@@ -121,10 +121,29 @@ per-repository key.
 > closed rather than reviewing with the wrong key, so the visible symptom is
 > reviews stopping, not reviews going to the wrong account.
 
+#### What encryption does and does not cover
+
+Encryption protects the key at rest in the App's database: someone who reads
+the table, a backup, or a stolen dump gets ciphertext, and without
+`ENCRYPTION_KEY` that is all they get. It does not hide the key from the
+deployment itself. Reviewing a pull request requires the plaintext key, so at
+review time the App decrypts it in memory and sends it to whatever
+`OPENAI_API_ENDPOINT` points at.
+
+That last part is worth stating plainly to anyone running this for other
+people: **a custom `OPENAI_API_ENDPOINT` receives every installation's
+decrypted API key.** Point it only at a provider you would hand those keys to
+directly, because that is what you are doing.
+
 #### What uninstalling guarantees
 
 A stored key is deleted when the App receives GitHub's uninstall event for that
-installation. If that deletion fails, the App answers 500 so GitHub records the
+installation. That removes the live row. It does not reach into database
+backups, point-in-time-recovery windows, write-ahead-log archives, read
+replicas, or provider snapshots — those are governed by your database
+provider's retention policy, and an encrypted key can outlive the deletion
+there for as long as that policy says. If you make a deletion promise to
+customers, make it one your provider's retention actually supports. If that deletion fails, the App answers 500 so GitHub records the
 delivery as failed rather than succeeded.
 
 Be aware of what that does and does not guarantee. **GitHub does not
@@ -157,8 +176,12 @@ who takes the deletion promise seriously should run such a job; GitHub
 1. Create a Postgres database and apply the schema over the provider's
    **direct** (session-mode) connection string, not the pooled one:
    ```sh
-   psql "$DIRECT_DATABASE_URL" -f db/migrations/001_installation_settings.sql
+   for f in db/migrations/*.sql; do psql "$DIRECT_DATABASE_URL" -f "$f"; done
    ```
+   This applies every migration in order, and re-applying is safe only because
+   each one is written to be idempotent. There is no version table, so a
+   migration added later must keep that property — or this repository needs a
+   real migration runner before it gets one that cannot.
    Providers hand out two connection strings and document the direct one for
    migrations, because a transaction-mode pooler keeps no session state between
    statements. This migration is a single `CREATE TABLE IF NOT EXISTS` and will

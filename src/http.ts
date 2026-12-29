@@ -80,9 +80,31 @@ export const baseUrl = (req: IncomingMessage): string => {
     return configured.replace(/\/$/, '');
   }
 
-  // Vercel sets VERCEL_URL to the deployment host without a scheme.
-  if (process.env.VERCEL_URL) {
-    return `https://${process.env.VERCEL_URL}`;
+  // Vercel exposes two hostnames and only one of them is usable here.
+  //
+  // VERCEL_URL is "the domain name of the generated deployment URL", so it is
+  // different for every deployment and for every preview. An OAuth redirect
+  // built from it can never match the one Callback URL registered on the App,
+  // and a settings link built from it points customers at a deployment that
+  // will not be current for long. The docs also note it cannot be used
+  // alongside Standard Deployment Protection. Preferring it was a real bug;
+  // raised on PR #6.
+  //
+  // VERCEL_PROJECT_PRODUCTION_URL is "a production domain name of the
+  // project ... always set, even in preview deployments" — the shortest
+  // production custom domain, or the vercel.app one if there is no custom
+  // domain. That is stable across deployments, which is what both uses need.
+  // A sign-in started on a preview therefore completes against production,
+  // which is the honest trade: the alternative is a redirect that is
+  // guaranteed not to match.
+  //
+  // Neither carries a scheme. VERCEL_URL stays as a last resort for a
+  // deployment where the project production URL is not exposed at all.
+  const vercelHost =
+    process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL;
+
+  if (vercelHost) {
+    return `https://${vercelHost}`;
   }
 
   const host = req.headers.host ?? 'localhost:3000';

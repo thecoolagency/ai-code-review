@@ -1,7 +1,7 @@
 import { Readable } from 'node:stream';
 import type { IncomingMessage } from 'node:http';
 
-import { readForm } from '../src/http';
+import { baseUrl, readForm } from '../src/http';
 
 /** A request whose body is still in the stream, as on a plain Node server. */
 const streamed = (body: string): IncomingMessage =>
@@ -100,5 +100,61 @@ describe('readForm', () => {
     await expect(readForm(streamed(`api_key=${huge}`))).rejects.toThrow(
       /too large/,
     );
+  });
+});
+
+/**
+ * Both the OAuth redirect and the settings link customers follow are built
+ * from this, so it has to be an origin that stays put. Raised on PR #6:
+ * VERCEL_URL was preferred, and it is the generated per-deployment hostname.
+ */
+describe('baseUrl on Vercel', () => {
+  const req = { headers: { host: 'ignored.example' } } as IncomingMessage;
+  const saved = { ...process.env };
+
+  beforeEach(() => {
+    delete process.env.APP_BASE_URL;
+    delete process.env.VERCEL_URL;
+    delete process.env.VERCEL_PROJECT_PRODUCTION_URL;
+  });
+
+  afterAll(() => {
+    process.env = saved;
+  });
+
+  test('an explicit APP_BASE_URL wins over everything', () => {
+    process.env.APP_BASE_URL = 'https://configured.example';
+    process.env.VERCEL_PROJECT_PRODUCTION_URL = 'prod.example';
+    process.env.VERCEL_URL = 'deployment-xyz.vercel.app';
+
+    expect(baseUrl(req)).toBe('https://configured.example');
+  });
+
+  // The whole point: the per-deployment hostname must not be chosen when a
+  // stable one is available.
+  test('the stable production domain beats the per-deployment hostname', () => {
+    process.env.VERCEL_PROJECT_PRODUCTION_URL = 'app.example.com';
+    process.env.VERCEL_URL = 'app-git-some-branch-team.vercel.app';
+
+    expect(baseUrl(req)).toBe('https://app.example.com');
+  });
+
+  test('a preview deployment still gets the production origin', () => {
+    // VERCEL_PROJECT_PRODUCTION_URL is documented as always set, previews
+    // included, which is exactly why a preview sign-in can complete at all.
+    process.env.VERCEL_PROJECT_PRODUCTION_URL = 'app.example.com';
+    process.env.VERCEL_URL = 'app-git-claude-feature-team.vercel.app';
+
+    expect(baseUrl(req)).not.toContain('git-claude-feature');
+  });
+
+  test('the per-deployment hostname is still a last resort', () => {
+    process.env.VERCEL_URL = 'only-this.vercel.app';
+
+    expect(baseUrl(req)).toBe('https://only-this.vercel.app');
+  });
+
+  test('neither variable set falls back to the request host', () => {
+    expect(baseUrl(req)).toBe('https://ignored.example');
   });
 });
