@@ -12,7 +12,8 @@ Install: [apps/codereview-ai-tca](https://github.com/apps/codereview-ai-tca)
 
 ### Configuration
 
-Each installation brings its own OpenAI API key. After installing, open the
+Each installation can bring its own OpenAI API key, and on a multi-tenant
+deployment must. After installing, open the
 App's settings page (`/api/settings` on the deployment, linked from the
 comment the bot leaves when no key is set), sign in with GitHub, and paste
 your key. You can also set a maximum diff size and a list of paths to skip
@@ -136,7 +137,21 @@ endpoint, the request timeout and retry count, and the target label. An
 installation owner supplies the key and decides which files are worth
 reviewing; the operator decides what reviewing means.
 
-Which key an installation is served, in order:
+Which key an installation is served:
+
+| `DATABASE_URL` | Stored key          | `ALLOW_SHARED_KEY` | What happens                                                               |
+| -------------- | ------------------- | ------------------ | -------------------------------------------------------------------------- |
+| unset          | —                   | —                  | `OPENAI_API_KEY`. Single-tenant deployments and the Action.                |
+| set            | present             | anything           | The installation's own key.                                                |
+| set            | absent              | not `true`         | One comment linking to the settings page. `OPENAI_API_KEY` is **ignored**. |
+| set            | absent              | `true`             | `OPENAI_API_KEY` — **you are billed for their reviews.**                   |
+| set            | cannot be decrypted | anything           | No review. Logged, no comment, and **never** the shared key.               |
+| set            | store unreachable   | anything           | No review. Logged, no comment, and **never** the shared key.               |
+
+The last two rows are the point of the design: an installation's reviews are
+never billed to the shared key because its own key could not be read.
+
+The same in prose, in order:
 
 1. the key stored for that installation, if any;
 2. `OPENAI_API_KEY`, if no store is configured or `ALLOW_SHARED_KEY=true`;
@@ -312,6 +327,9 @@ settings routes against a real Postgres and a stubbed GitHub. It needs
 `ENCRYPTION_KEY`, and skips with a message when they are unset:
 
 ```sh
+# Point this at a disposable database. A freshly generated key cannot decrypt
+# rows written under a different one, and these checks write and delete rows —
+# the store check refuses to run unless the database name looks throwaway.
 DATABASE_URL=postgres://… ENCRYPTION_KEY=$(npm run --silent generate-key) \
   npm run test:integration
 ```
