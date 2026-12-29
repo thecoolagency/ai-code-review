@@ -197,9 +197,25 @@ export const robot = (app: Probot) => {
       }
     }
 
+    // A stored key that is blank is unusable, not absent. ?? falls back only
+    // for null and undefined, so '' reached new Chat('') and surfaced as an
+    // authentication error from OpenAI rather than as the configuration
+    // problem it is. The settings page rejects a blank key, so this is
+    // reachable only by writing the row directly — the same narrow path as a
+    // blanked ciphertext column.
+    //
+    // Deliberately NOT falling back to the shared key here, which is what the
+    // review suggesting `||` would have done: that routes the installation's
+    // reviews to the operator's account because its own key is unreadable,
+    // the exact outcome the row binding exists to prevent. An installation
+    // with an unusable key of its own is told to set one. Raised on PR #6.
+    const storedKey = stored?.openaiApiKey?.trim();
     const apiKey =
-      stored?.openaiApiKey ??
-      (sharedKeyAllowed() ? process.env.OPENAI_API_KEY : undefined);
+      stored?.openaiApiKey === null || stored?.openaiApiKey === undefined
+        ? sharedKeyAllowed()
+          ? process.env.OPENAI_API_KEY?.trim()
+          : undefined
+        : storedKey;
 
     if (!apiKey) {
       await reportMissingKey(context);

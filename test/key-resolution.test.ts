@@ -250,6 +250,43 @@ describe('which OpenAI key an installation is served', () => {
     expect(MockChat).not.toHaveBeenCalled();
     expect(comments).toHaveLength(0);
   });
+
+  /**
+   * A stored key that decrypts to blank is unusable, not absent.
+   *
+   * ?? falls back only for null and undefined, so a blank key reached
+   * new Chat('') and came back as an authentication error from OpenAI rather
+   * than as the configuration problem it is. The review that raised it
+   * suggested ||, which would instead have fallen through to the shared key,
+   * billing the operator for an installation whose own key is unusable — the
+   * outcome the row binding exists to prevent. It does neither: the
+   * installation is told to set a key. Raised on PR #6.
+   */
+  test.each([
+    ['empty', ''],
+    ['whitespace', '   '],
+  ])(
+    'a %s stored key asks for one, and never bills the shared key',
+    async (_name, value) => {
+      process.env.OPENAI_API_KEY = 'sk-operator-shared';
+      process.env.ALLOW_SHARED_KEY = 'true';
+      mockedStore.isConfigured.mockReturnValue(true);
+      mockedStore.getSettings.mockResolvedValue({
+        openaiApiKey: value,
+        maxPatchLength: null,
+        ignore: null,
+      });
+
+      mockAccessToken();
+      const comments = captureIssueComment();
+
+      await receive();
+
+      expect(MockChat).not.toHaveBeenCalled();
+      expect(comments).toHaveLength(1);
+      expect(comments[0]).toContain('settings page');
+    },
+  );
 });
 
 describe('per-installation review options', () => {

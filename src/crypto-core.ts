@@ -24,6 +24,14 @@
  * reviews to the first customer's account. The context is required rather
  * than optional so that a new call site cannot silently omit it.
  *
+ * The binding is to the installation id, not to the deployment, so it does
+ * not separate two deployments that share an ENCRYPTION_KEY and a database
+ * restored between them: the same installation's envelope is valid in both.
+ * Binding to a deployment identifier as well would fix that, at the cost of
+ * making the key and that identifier a matched pair an operator has to keep
+ * together. Not done; the guarantee is "same key domain, different row".
+ * Raised on PR #6.
+ *
  * Nothing here calls node:crypto. That is deliberate: see crypto-write.ts for
  * why the cipher calls are split across two modules.
  */

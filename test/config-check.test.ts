@@ -50,7 +50,16 @@ describe('configuration coherence', () => {
     // characters outside the alphabet, so a mangled key can still decode to
     // the right length and be accepted as a different key.
     test('a key with characters outside the base64 alphabet', () => {
-      expect(levels({ ENCRYPTION_KEY: `ab!!${KEY}` })).toEqual([
+      // The invalid characters go INSIDE the key rather than in front of it.
+      // `ab!!${KEY}` cannot prove what this test claims: Buffer.from drops the
+      // !! but keeps the ab, so it decodes to 33 bytes and a length check
+      // alone rejects it. Spliced in the middle, the permissive decode still
+      // yields exactly 32 bytes, so only the alphabet check can reject it.
+      // Raised on PR #6.
+      const spliced = `${KEY.slice(0, 10)}!!${KEY.slice(10)}`;
+
+      expect(Buffer.from(spliced, 'base64')).toHaveLength(32);
+      expect(levels({ ENCRYPTION_KEY: spliced })).toEqual([
         'error:ENCRYPTION_KEY',
       ]);
     });

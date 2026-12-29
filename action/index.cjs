@@ -198710,6 +198710,14 @@ ${patch}
  * reviews to the first customer's account. The context is required rather
  * than optional so that a new call site cannot silently omit it.
  *
+ * The binding is to the installation id, not to the deployment, so it does
+ * not separate two deployments that share an ENCRYPTION_KEY and a database
+ * restored between them: the same installation's envelope is valid in both.
+ * Binding to a deployment identifier as well would fix that, at the cost of
+ * making the key and that identifier a matched pair an operator has to keep
+ * together. Not done; the guarantee is "same key domain, different row".
+ * Raised on PR #6.
+ *
  * Nothing here calls node:crypto. That is deliberate: see crypto-write.ts for
  * why the cipher calls are split across two modules.
  */
@@ -199417,7 +199425,7 @@ const robot = (app) => {
      * one is never served by somebody else's.
      */
     const loadConfig = (context) => bot_awaiter(void 0, void 0, void 0, function* () {
-        var _a, _b;
+        var _a, _b, _c;
         const installationId = (_a = context.payload.installation) === null || _a === void 0 ? void 0 : _a.id;
         let stored = null;
         if (isConfigured() && installationId) {
@@ -199432,7 +199440,24 @@ const robot = (app) => {
                 return null;
             }
         }
-        const apiKey = (_b = stored === null || stored === void 0 ? void 0 : stored.openaiApiKey) !== null && _b !== void 0 ? _b : (sharedKeyAllowed() ? process.env.OPENAI_API_KEY : undefined);
+        // A stored key that is blank is unusable, not absent. ?? falls back only
+        // for null and undefined, so '' reached new Chat('') and surfaced as an
+        // authentication error from OpenAI rather than as the configuration
+        // problem it is. The settings page rejects a blank key, so this is
+        // reachable only by writing the row directly — the same narrow path as a
+        // blanked ciphertext column.
+        //
+        // Deliberately NOT falling back to the shared key here, which is what the
+        // review suggesting `||` would have done: that routes the installation's
+        // reviews to the operator's account because its own key is unreadable,
+        // the exact outcome the row binding exists to prevent. An installation
+        // with an unusable key of its own is told to set one. Raised on PR #6.
+        const storedKey = (_b = stored === null || stored === void 0 ? void 0 : stored.openaiApiKey) === null || _b === void 0 ? void 0 : _b.trim();
+        const apiKey = (stored === null || stored === void 0 ? void 0 : stored.openaiApiKey) === null || (stored === null || stored === void 0 ? void 0 : stored.openaiApiKey) === undefined
+            ? sharedKeyAllowed()
+                ? (_c = process.env.OPENAI_API_KEY) === null || _c === void 0 ? void 0 : _c.trim()
+                : undefined
+            : storedKey;
         if (!apiKey) {
             yield reportMissingKey(context);
             return null;
@@ -199533,7 +199558,7 @@ const robot = (app) => {
         'pull_request.ready_for_review',
         'pull_request.synchronize',
     ], (context) => bot_awaiter(void 0, void 0, void 0, function* () {
-        var _c;
+        var _d;
         const repo = context.repo();
         const pull_request = context.payload.pull_request;
         // Check the payload before spending a database round trip or a comment
@@ -199546,7 +199571,7 @@ const robot = (app) => {
         }
         const target_label = process.env.TARGET_LABEL;
         if (target_label &&
-            (!((_c = pull_request.labels) === null || _c === void 0 ? void 0 : _c.length) ||
+            (!((_d = pull_request.labels) === null || _d === void 0 ? void 0 : _d.length) ||
                 pull_request.labels.every((label) => label.name !== target_label))) {
             console.log('no target label attached');
             return 'no target label attached';
