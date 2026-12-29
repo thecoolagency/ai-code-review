@@ -193,7 +193,13 @@ ok.push('an implausible key is rejected without overwriting');
 r = await post('/api/settings/key', { installation_id: String(ADMIN_INSTALL), api_key: 'sk-cross-site-9876543210abcdef', action: 'save' }, { origin: 'https://evil.example' });
 assert.equal(r.status, 403);
 assert.equal(await storedKey(ADMIN_INSTALL), envelope, 'a cross-site post was accepted');
-ok.push('a cross-site POST is rejected');
+// The page has to name both strings, or a mismatch is indistinguishable from
+// a broken deployment. Diagnosing one without this meant probing the endpoint
+// by hand, because nothing was written to the logs either.
+const rejected = await r.text();
+assert.match(rejected, /evil\.example/, 'the rejection did not name the stated origin');
+assert.ok(rejected.includes(origin), 'the rejection did not name the origin this deployment serves');
+ok.push('a cross-site POST is rejected, naming both origins');
 
 r = await post('/api/settings/key', { installation_id: String(ADMIN_INSTALL), action: 'remove' });
 assert.equal(r.headers.get('location'), '/api/settings?notice=removed');

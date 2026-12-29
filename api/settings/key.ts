@@ -79,7 +79,34 @@ export default async function handler(
   const requestOrigin = req.headers.origin;
 
   if (requestOrigin && requestOrigin !== origin) {
-    sendHtml(res, 403, errorPage('Cross-site request rejected.'));
+    // Name both strings. "Cross-site request rejected" on its own is
+    // indistinguishable from a broken deployment: during setup this fired
+    // repeatedly from what was demonstrably the right host, and neither the
+    // page, the function logs nor Vercel's runtime output said which two
+    // values had failed to match, so diagnosing it meant probing the
+    // endpoint by hand. /api/auth/login already names the host it arrived
+    // on for exactly this reason.
+    //
+    // errorPage escapes its message, so reflecting the header cannot inject
+    // markup; the cap stops a hostile Origin from filling the page.
+    const stated =
+      requestOrigin.length > 200
+        ? `${requestOrigin.slice(0, 200)}...`
+        : requestOrigin;
+
+    sendHtml(
+      res,
+      403,
+      errorPage(
+        `Cross-site request rejected. This form was submitted from ` +
+          `${stated}, but this deployment serves ${origin}. Open the ` +
+          `settings page on ${origin} and submit it from there. If those ` +
+          `two look identical, compare them character by character: a ` +
+          `trailing slash, http instead of https, or a stale APP_BASE_URL ` +
+          `all land here. An origin of "null" means the page was framed or ` +
+          `an extension stripped the header, not that the host is wrong.`,
+      ),
+    );
     return;
   }
 
