@@ -91,7 +91,18 @@ export const sql = async (): Promise<Sql> => {
 export const close = async (): Promise<void> => {
   // Clear the cached promise as well, or the next call would hand back the
   // client this one just closed.
+  const pending = connecting;
   connecting = null;
+
+  // Wait for a connect that has started but not yet assigned `client`. Without
+  // this, close() finds `client` null, returns reporting a shut pool, and the
+  // abandoned promise then resolves and caches a live connection that nothing
+  // will ever close. A cold start that is torn down while still connecting
+  // lands in exactly that window. A connect that failed leaves nothing to
+  // close, so its rejection is not an error here.
+  if (pending) {
+    await pending.catch(() => {});
+  }
 
   if (client) {
     const closing = client;

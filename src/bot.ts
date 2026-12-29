@@ -186,9 +186,15 @@ export const robot = (app: Probot) => {
   };
 
   /**
-   * Tell the customer how to set a key — once per pull request, not on every
-   * push. `synchronize` fires on each commit, and repeating this comment
-   * there would bury the pull request in identical notices.
+   * Tell the customer how to set a key, staying quiet on `synchronize`.
+   *
+   * `synchronize` fires on each commit, and repeating this comment there
+   * would bury the pull request in identical notices. That is the only case
+   * suppressed: this is not idempotent, so a reopened pull request or a
+   * redelivered webhook can still produce a second notice. Making it so would
+   * mean searching the pull request's existing comments for a marker before
+   * posting, which costs an API call on a path that is already the unhappy
+   * one. Worth doing if duplicates turn out to annoy anyone in practice.
    */
   const reportMissingKey = async (context: ReviewContext) => {
     if (context.payload.action === 'synchronize') {

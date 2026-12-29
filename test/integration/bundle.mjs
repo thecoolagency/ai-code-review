@@ -26,7 +26,7 @@
  */
 import assert from 'node:assert/strict';
 import { createCipheriv, randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -57,6 +57,36 @@ const marker = (name) => {
 
 const coreAt = marker('crypto-core.ts');
 const readAt = marker('crypto.ts');
+
+// --- Every chunk the bundle can load has to be committed beside it ---------
+//
+// The driver is a dynamic import, so ncc splits it into its own chunk that
+// index.cjs requires by name at runtime. action.yml runs action/index.cjs
+// straight from the repository checkout, so the chunk ships only because it
+// is committed; a build that emitted a new one without it being added would
+// fail at runtime with "Cannot find module", and only on the paths that touch
+// the database. Raised by a reviewer on PR #6, who could not tell from the
+// bundle alone whether the chunk was published.
+const chunks = [
+  ...new Set(
+    [
+      ...readFileSync(path.join(root, 'action/index.cjs'), 'utf8').matchAll(
+        /__nccwpck_require__\.e\(\s*(?:\/\*[^*]*\*\/\s*)?(\d+)\s*\)/g,
+      ),
+    ].map((m) => m[1]),
+  ),
+];
+
+for (const id of chunks) {
+  const file = `action/${id}.index.cjs.js`;
+  assert.ok(
+    existsSync(path.join(root, file)),
+    `the bundle loads chunk ${id} but ${file} is missing.\n` +
+      '  Commit it alongside action/index.cjs: the Action runs from the\n' +
+      '  repository checkout, so an uncommitted chunk is simply absent at\n' +
+      '  runtime and every database-backed path throws Cannot find module.',
+  );
+}
 
 // --- The write path must not be in the Action's bundle at all --------------
 //
@@ -187,6 +217,7 @@ assert.throws(
 assert.ok(crypto.hasEncryptionKey(), 'hasEncryptionKey did not see the key');
 
 console.log(
-  '5 bundle checks passed: the Action bundle decrypts, enforces row binding, ' +
-    'and contains no write path',
+  `bundle checks passed: action/index.cjs decrypts, enforces row binding, ` +
+    `contains no write path, and ships every chunk it loads ` +
+    `(${chunks.length || 'none'})`,
 );

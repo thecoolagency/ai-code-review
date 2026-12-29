@@ -198888,7 +198888,17 @@ const sql = () => store_awaiter(void 0, void 0, void 0, function* () {
 const store_close = () => store_awaiter(void 0, void 0, void 0, function* () {
     // Clear the cached promise as well, or the next call would hand back the
     // client this one just closed.
+    const pending = connecting;
     connecting = null;
+    // Wait for a connect that has started but not yet assigned `client`. Without
+    // this, close() finds `client` null, returns reporting a shut pool, and the
+    // abandoned promise then resolves and caches a live connection that nothing
+    // will ever close. A cold start that is torn down while still connecting
+    // lands in exactly that window. A connect that failed leaves nothing to
+    // close, so its rejection is not an error here.
+    if (pending) {
+        yield pending.catch(() => { });
+    }
     if (client) {
         const closing = client;
         client = null;
@@ -199120,9 +199130,15 @@ const robot = (app) => {
         };
     });
     /**
-     * Tell the customer how to set a key — once per pull request, not on every
-     * push. `synchronize` fires on each commit, and repeating this comment
-     * there would bury the pull request in identical notices.
+     * Tell the customer how to set a key, staying quiet on `synchronize`.
+     *
+     * `synchronize` fires on each commit, and repeating this comment there
+     * would bury the pull request in identical notices. That is the only case
+     * suppressed: this is not idempotent, so a reopened pull request or a
+     * redelivered webhook can still produce a second notice. Making it so would
+     * mean searching the pull request's existing comments for a marker before
+     * posting, which costs an API call on a path that is already the unhappy
+     * one. Worth doing if duplicates turn out to annoy anyone in practice.
      */
     const reportMissingKey = (context) => bot_awaiter(void 0, void 0, void 0, function* () {
         if (context.payload.action === 'synchronize') {
