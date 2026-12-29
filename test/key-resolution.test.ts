@@ -202,6 +202,24 @@ describe('which OpenAI key an installation is served', () => {
     expect(comments[0]).toContain('https://review.example.com/api/settings');
   });
 
+  // The App installs on personal accounts as well as organizations, and
+  // administrableInstallations supports both — it compares account ids for a
+  // personal installation. The comment told every such customer that "an
+  // organization owner" had to fix it, which for them names nobody. Raised on
+  // PR #6.
+  test('the missing-key comment does not assume an organization', async () => {
+    mockedStore.isConfigured.mockReturnValue(true);
+    mockedStore.getSettings.mockResolvedValue(null);
+
+    mockAccessToken();
+    const comments = captureIssueComment();
+
+    await receive();
+
+    expect(comments[0]).not.toContain('organization owner');
+    expect(comments[0]).toContain('owner of this account');
+  });
+
   test('does not repeat the missing-key comment on every pushed commit', async () => {
     mockedStore.isConfigured.mockReturnValue(true);
     mockedStore.getSettings.mockResolvedValue(null);
