@@ -424,6 +424,40 @@ describe('per-installation review options', () => {
       }
     });
 
+    /**
+     * Blank is blank however it is spelled.
+     *
+     * '' already meant "use the default", but '   ' fell through to
+     * Number('   '), which is 0, so it was reported as an unusable limit and
+     * logged a warning. The behaviour was safe — the default applied either
+     * way — but it told the operator their configuration was broken when it
+     * was merely empty. Raised on PR #6.
+     */
+    test('a whitespace-only limit is the default, and says nothing', async () => {
+      process.env.MAX_PATCH_LENGTH = '   ';
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+      try {
+        await review();
+
+        // Same outcome as no limit at all: the oversized patch is skipped.
+        expect(mockCodeReview).not.toHaveBeenCalled();
+
+        // And no complaint about it, which is the part that changed.
+        const complained = warn.mock.calls.some((call) =>
+          call.some(
+            (arg) =>
+              typeof arg === 'string' &&
+              arg.includes('not a positive whole number'),
+          ),
+        );
+
+        expect(complained).toBe(false);
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
     // Removing the cap is still possible; it just has to be asked for.
     test.each(['unlimited', 'none', 'off', 'infinity', 'UNLIMITED', ' none '])(
       'reviews an oversized patch when the limit is explicitly %p',

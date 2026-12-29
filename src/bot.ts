@@ -74,7 +74,12 @@ const patchLimit = (
   raw: string | number | null | undefined,
   source: string,
 ): number => {
-  if (raw === null || raw === undefined || raw === '') {
+  // Trimmed before the blank check: '' meant "use the default" but '   '
+  // fell through to Number('   '), which is 0, and was reported as an invalid
+  // limit. Blank is blank however it is spelled. Raised on PR #6.
+  const value = typeof raw === 'string' ? raw.trim() : raw;
+
+  if (value === null || value === undefined || value === '') {
     return DEFAULT_MAX_PATCH_LENGTH;
   }
 

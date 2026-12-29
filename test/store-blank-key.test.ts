@@ -63,4 +63,18 @@ describe('a stored key that is present but unusable', () => {
       openaiApiKey: null,
     });
   });
+
+  /**
+   * The settings page and the reviewer must agree about whether a key exists.
+   *
+   * getView asked the database `openai_api_key IS NOT NULL`, which is true of
+   * a blank key, while getSettings treats blank as unusable — so the page
+   * said a key was stored and reviews said there was none usable. Raised on
+   * PR #6. NULLIF now makes the two agree.
+   */
+  test('the view does not call a blank key configured', async () => {
+    row = { has_key: false, max_patch_length: null, ignore_paths: null };
+
+    await expect(store.getView(42)).resolves.toMatchObject({ hasKey: false });
+  });
 });

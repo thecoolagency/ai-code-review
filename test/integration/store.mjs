@@ -44,6 +44,26 @@ ok.push(`column holds an envelope, not plaintext (${row.openai_api_key.slice(0, 
 assert.deepEqual(await store.getView(ID), { hasKey: true, maxPatchLength: null, ignore: null });
 ok.push('getView reports presence without decrypting');
 
+// A blank key is not a configured key. getView asked the database
+// `openai_api_key IS NOT NULL`, which is true of '', while getSettings treats
+// blank as unusable — so the settings page said a key was stored and reviews
+// said there was none usable. Written directly, because nothing in the app
+// can produce a blank key. Raised on PR #6.
+await raw`UPDATE installation_settings SET openai_api_key = '' WHERE installation_id = ${ID}`;
+assert.deepEqual(
+  await store.getView(ID),
+  { hasKey: false, maxPatchLength: null, ignore: null },
+  'a blank key was reported as configured',
+);
+await assert.rejects(
+  () => store.getSettings(ID),
+  'a blank key did not fail to decrypt',
+);
+ok.push('a blank key is reported as absent, and fails to decrypt');
+
+// Put the real key back for the checks that follow.
+await storeWrite.putApiKey(ID, KEY);
+
 // Options upsert must not clobber the key (separate INSERT ... ON CONFLICT).
 await store.putOptions(ID, { maxPatchLength: 10000, ignore: 'package-lock.json\naction/index.cjs' });
 const withOptions = await store.getSettings(ID);

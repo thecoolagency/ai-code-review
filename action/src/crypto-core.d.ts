@@ -10,9 +10,12 @@
  * What that does not cover, since the claim is easy to over-read: someone who
  * can write to the table can still delete a row, and can still put back an
  * older envelope that was genuinely encrypted for the same installation —
- * both are authentic ciphertexts, so neither is detectable here. Rolling a
- * customer back to a key they have since replaced would need a version
- * counter inside the envelope, which this does not have. Raised on PR #6.
+ * both are authentic ciphertexts, so neither is detectable here. A counter
+ * inside the envelope would not fix the rollback either, which is what the
+ * previous version of this comment claimed: whoever restores the old
+ * ciphertext restores its counter with it, since they are the same bytes.
+ * Catching it needs a monotonic value kept somewhere that cannot be rolled
+ * back alongside the row. Raised on PR #6, correcting the commit before it.
  * Forging a new value, moving one between installations, or editing one in
  * place are all caught.
  *

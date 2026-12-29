@@ -265,7 +265,10 @@ export const getView = async (
       ignore_paths: string | null;
     }[]
   >`
-    SELECT openai_api_key IS NOT NULL AS has_key,
+    -- NULLIF so a blank key is not reported as configured. getSettings
+    -- treats blank as unusable, so without this the settings page said a key
+    -- was stored while reviews said there was none usable. Raised on PR #6.
+    SELECT NULLIF(openai_api_key, '') IS NOT NULL AS has_key,
            max_patch_length,
            ignore_paths
       FROM installation_settings

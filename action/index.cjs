@@ -198696,9 +198696,12 @@ ${patch}
  * What that does not cover, since the claim is easy to over-read: someone who
  * can write to the table can still delete a row, and can still put back an
  * older envelope that was genuinely encrypted for the same installation —
- * both are authentic ciphertexts, so neither is detectable here. Rolling a
- * customer back to a key they have since replaced would need a version
- * counter inside the envelope, which this does not have. Raised on PR #6.
+ * both are authentic ciphertexts, so neither is detectable here. A counter
+ * inside the envelope would not fix the rollback either, which is what the
+ * previous version of this comment claimed: whoever restores the old
+ * ciphertext restores its counter with it, since they are the same bytes.
+ * Catching it needs a monotonic value kept somewhere that cannot be rolled
+ * back alongside the row. Raised on PR #6, correcting the commit before it.
  * Forging a new value, moving one between installations, or editing one in
  * place are all caught.
  *
@@ -199259,7 +199262,10 @@ const getView = (installationId) => store_awaiter(void 0, void 0, void 0, functi
         return absent;
     }
     const rows = yield (yield sql()) `
-    SELECT openai_api_key IS NOT NULL AS has_key,
+    -- NULLIF so a blank key is not reported as configured. getSettings
+    -- treats blank as unusable, so without this the settings page said a key
+    -- was stored while reviews said there was none usable. Raised on PR #6.
+    SELECT NULLIF(openai_api_key, '') IS NOT NULL AS has_key,
            max_patch_length,
            ignore_paths
       FROM installation_settings
@@ -199368,7 +199374,11 @@ const UNLIMITED = new Set(['unlimited', 'none', 'off', 'infinity']);
  * set to `unlimited`, `none`, `off` or `infinity`.
  */
 const patchLimit = (raw, source) => {
-    if (raw === null || raw === undefined || raw === '') {
+    // Trimmed before the blank check: '' meant "use the default" but '   '
+    // fell through to Number('   '), which is 0, and was reported as an invalid
+    // limit. Blank is blank however it is spelled. Raised on PR #6.
+    const value = typeof raw === 'string' ? raw.trim() : raw;
+    if (value === null || value === undefined || value === '') {
         return DEFAULT_MAX_PATCH_LENGTH;
     }
     if (typeof raw === 'string' && UNLIMITED.has(raw.trim().toLowerCase())) {
