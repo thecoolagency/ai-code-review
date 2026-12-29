@@ -94,9 +94,16 @@ export const baseUrl = (req: IncomingMessage): string => {
   // project ... always set, even in preview deployments" — the shortest
   // production custom domain, or the vercel.app one if there is no custom
   // domain. That is stable across deployments, which is what both uses need.
-  // A sign-in started on a preview therefore completes against production,
-  // which is the honest trade: the alternative is a redirect that is
-  // guaranteed not to match.
+  //
+  // It does not follow that a sign-in started on a preview completes against
+  // production, which is what this comment claimed until now. serializeCookie
+  // sets no Domain attribute, so the OAuth state cookie is host-only: one
+  // written on a preview host is never sent to the production host, and the
+  // callback would find no state to compare against. /api/auth/login
+  // therefore refuses a request whose Host is not this origin, with a 400
+  // naming the origin to sign in from, rather than spending the round trip to
+  // fail at the callback. Retracted on PR #6; the claim was wrong when it was
+  // written, not made wrong by a later change.
   //
   // Neither carries a scheme. VERCEL_URL stays as a last resort for a
   // deployment where the project production URL is not exposed at all.
