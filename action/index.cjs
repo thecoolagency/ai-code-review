@@ -198773,7 +198773,22 @@ const hasEncryptionKey = () => {
  * The id is a number rather than `number | string` so that 1 and "1" cannot
  * produce the same context from two call sites that disagree about the type.
  */
-const installationKey = (installationId) => `installation:${installationId}:openai_api_key`;
+const installationKey = (installationId) => {
+    // The AAD is what binds a stored key to one installation, so everything the
+    // row-binding guarantee rests on comes down to this string. TypeScript's
+    // `number` does not get us there: NaN, Infinity, 1.5 and -1 are all numbers,
+    // and each would produce an envelope that no sane later call could reproduce
+    // — `installation:NaN:openai_api_key` is a context, and a stable one, so the
+    // failure would not even be loud. Raised on PR #6.
+    //
+    // A GitHub installation id is a positive integer, so require exactly that
+    // and fail here rather than three layers down at a decrypt that cannot
+    // explain itself.
+    if (!Number.isSafeInteger(installationId) || installationId <= 0) {
+        throw new TypeError(`installation id must be a positive whole number, got ${installationId}`);
+    }
+    return `installation:${installationId}:openai_api_key`;
+};
 const SESSION = 'session';
 
 ;// CONCATENATED MODULE: ./src/config-check.ts

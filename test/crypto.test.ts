@@ -249,4 +249,52 @@ describe('crypto', () => {
       expect(safeEqual('', 'a')).toBe(false);
     });
   });
+
+  /**
+   * AES-GCM is safe only while a given IV is never reused under the same key:
+   * two envelopes sharing one IV leak the XOR of their plaintexts and, worse,
+   * expose the authentication subkey. randomBytes(12) per envelope is what
+   * provides this, and nothing was checking it. Raised on PR #6.
+   */
+  describe('IV uniqueness', () => {
+    test('every envelope gets its own IV', () => {
+      const ivs = new Set<string>();
+
+      for (let i = 0; i < 200; i += 1) {
+        // Same plaintext and same context every time, so the IV is the only
+        // thing that can differ.
+        ivs.add(encrypt('sk-same-every-time', CTX).split('.')[1]);
+      }
+
+      expect(ivs.size).toBe(200);
+    });
+
+    test('the same plaintext never produces the same envelope twice', () => {
+      expect(encrypt('sk-same', CTX)).not.toBe(encrypt('sk-same', CTX));
+    });
+  });
+
+  /**
+   * The AAD is what binds a row to its installation, so a context built from a
+   * nonsense id would quietly weaken that binding rather than fail. Raised on
+   * PR #6.
+   */
+  describe('the installation id behind the AAD', () => {
+    test.each([
+      ['NaN', Number.NaN],
+      ['Infinity', Number.POSITIVE_INFINITY],
+      ['a fraction', 1.5],
+      ['zero', 0],
+      ['a negative id', -1],
+      ['past the safe integer range', 2 ** 53],
+    ])('%s is refused', (_name, id) => {
+      expect(() => installationKey(id)).toThrow(/positive whole number/);
+    });
+
+    test('a real installation id is accepted', () => {
+      expect(installationKey(179790865722137)).toBe(
+        'installation:179790865722137:openai_api_key',
+      );
+    });
+  });
 });
