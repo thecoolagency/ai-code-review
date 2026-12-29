@@ -27,7 +27,9 @@ const APP_PAGE = 'https://github.com/apps/codereview-ai-tca';
  * linking nowhere.
  */
 const settingsUrl = (): string => {
-  const base = process.env.APP_BASE_URL;
+  // Trimmed: APP_BASE_URL=" " is truthy, and linked customers at
+  // " /api/settings". config-check already treats it as unset.
+  const base = process.env.APP_BASE_URL?.trim();
 
   return base ? `${base.replace(/\/$/, '')}/api/settings` : APP_PAGE;
 };

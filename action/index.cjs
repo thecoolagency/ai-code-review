@@ -199073,7 +199073,11 @@ const isConfigured = () => { var _a; return Boolean((_a = process.env.DATABASE_U
  * these two modules should use the functions below, not raw SQL.
  */
 const sql = () => store_awaiter(void 0, void 0, void 0, function* () {
-    const url = process.env.DATABASE_URL;
+    var _a;
+    // Trimmed, like isConfigured(). The previous commit trimmed only that one,
+    // which left a direct caller here handing postgres(" ") to the driver while
+    // the rest of the app considered the database unconfigured.
+    const url = (_a = process.env.DATABASE_URL) === null || _a === void 0 ? void 0 : _a.trim();
     if (!url) {
         throw new Error('DATABASE_URL is not set');
     }
@@ -199175,9 +199179,17 @@ const store_close = () => store_awaiter(void 0, void 0, void 0, function* () {
 // authenticate the envelope against whatever id the row itself carries, which
 // is the value an attacker who could move rows about would control.
 const toSettings = (installationId, row) => ({
-    openaiApiKey: row.openai_api_key
-        ? decrypt(row.openai_api_key, installationKey(installationId))
-        : null,
+    // Only SQL NULL means "no key stored". An empty string is not absent, it is
+    // a malformed envelope, and testing truthiness here skipped decryption for
+    // it — so a blanked row read as "this installation never set a key", which
+    // on a deployment with ALLOW_SHARED_KEY=true quietly moves its reviews onto
+    // the operator's account. That is the one outcome the AAD binding exists to
+    // prevent, and it would have come from trusting a column's contents. Sent
+    // through decrypt instead, where it fails loudly and the caller abandons
+    // the review rather than falling back. Raised on PR #6.
+    openaiApiKey: row.openai_api_key === null || row.openai_api_key === undefined
+        ? null
+        : decrypt(row.openai_api_key, installationKey(installationId)),
     maxPatchLength: row.max_patch_length,
     ignore: row.ignore_paths,
 });
@@ -199277,7 +199289,10 @@ const APP_PAGE = 'https://github.com/apps/codereview-ai-tca';
  * linking nowhere.
  */
 const settingsUrl = () => {
-    const base = process.env.APP_BASE_URL;
+    var _a;
+    // Trimmed: APP_BASE_URL=" " is truthy, and linked customers at
+    // " /api/settings". config-check already treats it as unset.
+    const base = (_a = process.env.APP_BASE_URL) === null || _a === void 0 ? void 0 : _a.trim();
     return base ? `${base.replace(/\/$/, '')}/api/settings` : APP_PAGE;
 };
 /**

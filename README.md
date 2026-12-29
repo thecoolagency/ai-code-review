@@ -245,8 +245,14 @@ who takes the deletion promise seriously should run such a job; GitHub
 1. Create a Postgres database and apply the schema over the provider's
    **direct** (session-mode) connection string, not the pooled one:
    ```sh
-   for f in db/migrations/*.sql; do psql "$DIRECT_DATABASE_URL" -f "$f"; done
+   set -euo pipefail
+   for f in db/migrations/*.sql; do
+     psql -v ON_ERROR_STOP=1 "$DIRECT_DATABASE_URL" -f "$f"
+   done
    ```
+   `ON_ERROR_STOP=1` is not optional. Without it `psql` reports success after
+   a statement fails — it exits 0 and runs the rest of the file — so a broken
+   migration looks like a clean setup until something reads the table.
    This applies every migration in order, and re-applying is safe only because
    each one is written to be idempotent. There is no version table, so a
    migration added later must keep that property — or this repository needs a

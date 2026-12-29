@@ -59,7 +59,10 @@ export const isConfigured = (): boolean =>
  * these two modules should use the functions below, not raw SQL.
  */
 export const sql = async (): Promise<Sql> => {
-  const url = process.env.DATABASE_URL;
+  // Trimmed, like isConfigured(). The previous commit trimmed only that one,
+  // which left a direct caller here handing postgres(" ") to the driver while
+  // the rest of the app considered the database unconfigured.
+  const url = process.env.DATABASE_URL?.trim();
 
   if (!url) {
     throw new Error('DATABASE_URL is not set');
@@ -184,12 +187,21 @@ const toSettings = (
   installationId: number,
   row: Row,
 ): InstallationSettings => ({
-  openaiApiKey: row.openai_api_key
-    ? envelope.decrypt(
-        row.openai_api_key,
-        envelope.installationKey(installationId),
-      )
-    : null,
+  // Only SQL NULL means "no key stored". An empty string is not absent, it is
+  // a malformed envelope, and testing truthiness here skipped decryption for
+  // it — so a blanked row read as "this installation never set a key", which
+  // on a deployment with ALLOW_SHARED_KEY=true quietly moves its reviews onto
+  // the operator's account. That is the one outcome the AAD binding exists to
+  // prevent, and it would have come from trusting a column's contents. Sent
+  // through decrypt instead, where it fails loudly and the caller abandons
+  // the review rather than falling back. Raised on PR #6.
+  openaiApiKey:
+    row.openai_api_key === null || row.openai_api_key === undefined
+      ? null
+      : envelope.decrypt(
+          row.openai_api_key,
+          envelope.installationKey(installationId),
+        ),
   maxPatchLength: row.max_patch_length,
   ignore: row.ignore_paths,
 });
