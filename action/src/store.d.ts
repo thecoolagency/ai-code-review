@@ -1,3 +1,4 @@
+type Sql = import('postgres').Sql;
 /**
  * Per-installation settings, so each customer of the App brings their own
  * OpenAI key rather than spending the operator's.
@@ -14,6 +15,18 @@ export type InstallationSettings = InstallationOptions & {
     openaiApiKey: string | null;
 };
 export declare const isConfigured: () => boolean;
+/**
+ * The driver is imported on first use, not at module load.
+ *
+ * src/bot.ts is also bundled into the GitHub Action, which has no database
+ * and must not pay to initialise one. Loading lazily also keeps the driver
+ * (ESM-only) out of the way of the CommonJS test transform.
+ *
+ * Exported for store-write.ts, which shares this connection rather than
+ * opening a second one. Not part of the store's public API: callers outside
+ * these two modules should use the functions below, not raw SQL.
+ */
+export declare const sql: () => Promise<Sql>;
 /** Close the pool. For tests and graceful shutdown. */
 export declare const close: () => Promise<void>;
 /**
@@ -31,7 +44,6 @@ export declare const getSettings: (installationId: number) => Promise<Installati
 export declare const getView: (installationId: number) => Promise<InstallationOptions & {
     hasKey: boolean;
 }>;
-export declare const putApiKey: (installationId: number, apiKey: string) => Promise<void>;
 export declare const deleteApiKey: (installationId: number) => Promise<void>;
 export declare const putOptions: (installationId: number, options: InstallationOptions) => Promise<void>;
 /**
@@ -39,3 +51,4 @@ export declare const putOptions: (installationId: number, options: InstallationO
  * customer who removes it stops having their key stored here.
  */
 export declare const forgetInstallation: (installationId: number) => Promise<void>;
+export {};

@@ -1,0 +1,45 @@
+/**
+ * Envelope encryption for customer API keys: the parts both the read and the
+ * write path need.
+ *
+ * Keys are encrypted with AES-256-GCM under a master key held in the
+ * ENCRYPTION_KEY environment variable, never in the database. GCM is
+ * authenticated, so a row tampered with in the database fails to decrypt
+ * rather than yielding attacker-chosen plaintext.
+ *
+ * Every envelope is also bound to where it is stored, by passing that as
+ * additional authenticated data. Authentication alone says a ciphertext was
+ * produced under the master key; it does not say it belongs in the row it was
+ * read from. Without this, a key copied from one installation's row into
+ * another's would decrypt cleanly there, and that installation would bill its
+ * reviews to the first customer's account. The context is required rather
+ * than optional so that a new call site cannot silently omit it.
+ *
+ * Nothing here calls node:crypto. That is deliberate: see crypto-write.ts for
+ * why the cipher calls are split across two modules.
+ */
+export declare const ALGORITHM = "aes-256-gcm";
+export declare const IV_LENGTH = 12;
+export declare const KEY_LENGTH = 32;
+export declare const VERSION = "v1";
+export declare class EncryptionKeyError extends Error {
+}
+/**
+ * The master key, decoded from base64.
+ *
+ * Read on each call rather than at module load so that a process can start
+ * (and serve the webhook with an env-var key) even when no master key is
+ * configured; only the paths that actually touch stored keys fail.
+ */
+export declare const masterKey: () => Buffer;
+export declare const hasEncryptionKey: () => boolean;
+/**
+ * What an envelope is bound to.
+ *
+ * `installationKey` for a stored customer key, `SESSION` for a signed-in
+ * session cookie. A session is not stored per row, but passing a distinct
+ * context keeps a session envelope from being accepted as a stored key, or
+ * the other way round.
+ */
+export declare const installationKey: (installationId: number | string) => string;
+export declare const SESSION = "session";

@@ -6,7 +6,8 @@ import {
   stateMatches,
   type Session,
 } from '../src/github-auth';
-import { encrypt, SESSION } from '../src/crypto';
+import { SESSION } from '../src/crypto';
+import { encrypt } from '../src/crypto-write';
 import { tamperEnvelope } from './tamper';
 
 const KEY = 'K'.repeat(43) + '=';

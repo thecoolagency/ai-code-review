@@ -1,4 +1,5 @@
 import * as store from '../src/store';
+import { putApiKey } from '../src/store-write';
 
 /**
  * The store is optional. These cover the path the GitHub Action and
@@ -47,7 +48,7 @@ describe('settings store without a database', () => {
 
   test('writes fail loudly instead of silently dropping the key', async () => {
     // A write with nowhere to go must not look like it succeeded.
-    await expect(store.putApiKey(1, 'sk-whatever')).rejects.toThrow(
+    await expect(putApiKey(1, 'sk-whatever')).rejects.toThrow(
       /DATABASE_URL is not set/,
     );
     await expect(

@@ -1,4 +1,5 @@
 import * as envelope from './crypto.js';
+import * as seal from './crypto-write.js';
 
 /**
  * User-to-server OAuth for the settings page, and the authorization check
@@ -279,7 +280,7 @@ export const createSession = async (token: string): Promise<Session> => {
 };
 
 export const sealSession = (session: Session): string =>
-  envelope.encrypt(JSON.stringify(session), envelope.SESSION);
+  seal.encrypt(JSON.stringify(session), envelope.SESSION);
 
 export const openSession = (sealed: string | undefined): Session | null => {
   if (!sealed) {
@@ -426,4 +427,4 @@ export const stateMatches = (
   fromCookie: string | undefined,
   fromQuery: string | undefined,
 ): boolean =>
-  Boolean(fromCookie && fromQuery && envelope.safeEqual(fromCookie, fromQuery));
+  Boolean(fromCookie && fromQuery && seal.safeEqual(fromCookie, fromQuery));

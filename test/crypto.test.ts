@@ -1,13 +1,11 @@
 import {
   decrypt,
-  encrypt,
   EncryptionKeyError,
-  generateEncryptionKey,
   hasEncryptionKey,
   installationKey,
-  safeEqual,
   SESSION,
 } from '../src/crypto';
+import { encrypt, generateEncryptionKey, safeEqual } from '../src/crypto-write';
 import { tamperField } from './tamper';
 
 const KEY = 'K'.repeat(43) + '='; // 32 bytes once base64-decoded

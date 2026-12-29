@@ -13,7 +13,8 @@ import {
   sendHtml,
 } from '../../src/http.js';
 import { errorPage } from '../../src/settings-page.js';
-import { deleteApiKey, putApiKey, putOptions } from '../../src/store.js';
+import { deleteApiKey, putOptions } from '../../src/store.js';
+import { putApiKey } from '../../src/store-write.js';
 
 /**
  * An OpenAI key is opaque, so this checks shape rather than contents: no

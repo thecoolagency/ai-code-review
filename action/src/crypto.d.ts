@@ -1,24 +1,9 @@
-export declare class EncryptionKeyError extends Error {
-}
-export declare const hasEncryptionKey: () => boolean;
-/** Generate a master key, for operators setting the App up. */
-export declare const generateEncryptionKey: () => string;
 /**
- * What an envelope is bound to.
+ * The read path: turning a stored envelope back into a key.
  *
- * `installationKey` for a stored customer key, `SESSION` for a signed-in
- * session cookie. A session is not stored per row, but passing a distinct
- * context keeps a session envelope from being accepted as a stored key, or
- * the other way round.
+ * This is the only crypto the GitHub Action reaches. It is kept apart from the
+ * write path (crypto-write.ts) so the Action's bundle cannot contain the
+ * write path at all — see that file for what goes wrong when it does.
  */
-export declare const installationKey: (installationId: number | string) => string;
-export declare const SESSION = "session";
-export declare const encrypt: (plaintext: string, context: string) => string;
+export { EncryptionKeyError, SESSION, hasEncryptionKey, installationKey, } from './crypto-core.js';
 export declare const decrypt: (envelope: string, context: string) => string;
-/**
- * Constant-time string comparison, for signed cookies and state parameters.
- *
- * timingSafeEqual throws on length mismatch, which would itself leak length,
- * so unequal lengths are compared against a same-length buffer first.
- */
-export declare const safeEqual: (a: string, b: string) => boolean;

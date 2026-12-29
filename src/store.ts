@@ -37,8 +37,12 @@ export const isConfigured = (): boolean => Boolean(process.env.DATABASE_URL);
  * src/bot.ts is also bundled into the GitHub Action, which has no database
  * and must not pay to initialise one. Loading lazily also keeps the driver
  * (ESM-only) out of the way of the CommonJS test transform.
+ *
+ * Exported for store-write.ts, which shares this connection rather than
+ * opening a second one. Not part of the store's public API: callers outside
+ * these two modules should use the functions below, not raw SQL.
  */
-const sql = async (): Promise<Sql> => {
+export const sql = async (): Promise<Sql> => {
   const url = process.env.DATABASE_URL;
 
   if (!url) {
@@ -173,24 +177,6 @@ export const getView = async (
     maxPatchLength: rows[0].max_patch_length,
     ignore: rows[0].ignore_paths,
   };
-};
-
-export const putApiKey = async (
-  installationId: number,
-  apiKey: string,
-): Promise<void> => {
-  const encrypted = envelope.encrypt(
-    apiKey,
-    envelope.installationKey(installationId),
-  );
-
-  await (await sql())`
-    INSERT INTO installation_settings (installation_id, openai_api_key)
-         VALUES (${installationId}, ${encrypted})
-    ON CONFLICT (installation_id)
-      DO UPDATE SET openai_api_key = ${encrypted},
-                    updated_at = now()
-  `;
 };
 
 export const deleteApiKey = async (installationId: number): Promise<void> => {

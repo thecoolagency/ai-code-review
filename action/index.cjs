@@ -185751,7 +185751,7 @@ function wrappy (fn, cb) {
 
 /***/ }),
 
-/***/ 92985:
+/***/ 95170:
 /***/ ((__unused_webpack_module, __webpack_exports__, __nccwpck_require__) => {
 
 "use strict";
@@ -198725,10 +198725,10 @@ const reviewAnchorLine = (patch) => {
 
 // EXTERNAL MODULE: external "node:crypto"
 var external_node_crypto_ = __nccwpck_require__(6005);
-;// CONCATENATED MODULE: ./src/crypto.ts
-
+;// CONCATENATED MODULE: ./src/crypto-core.ts
 /**
- * Envelope encryption for customer API keys.
+ * Envelope encryption for customer API keys: the parts both the read and the
+ * write path need.
  *
  * Keys are encrypted with AES-256-GCM under a master key held in the
  * ENCRYPTION_KEY environment variable, never in the database. GCM is
@@ -198742,11 +198742,14 @@ var external_node_crypto_ = __nccwpck_require__(6005);
  * another's would decrypt cleanly there, and that installation would bill its
  * reviews to the first customer's account. The context is required rather
  * than optional so that a new call site cannot silently omit it.
+ *
+ * Nothing here calls node:crypto. That is deliberate: see crypto-write.ts for
+ * why the cipher calls are split across two modules.
  */
 const ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 12; // 96 bits, the size GCM is specified for
 const KEY_LENGTH = 32; // 256 bits
-const crypto_VERSION = 'v1';
+const crypto_core_VERSION = 'v1';
 class EncryptionKeyError extends Error {
 }
 /**
@@ -198782,8 +198785,6 @@ const hasEncryptionKey = () => {
         return false;
     }
 };
-/** Generate a master key, for operators setting the App up. */
-const generateEncryptionKey = () => randomBytes(KEY_LENGTH).toString('base64');
 /**
  * What an envelope is bound to.
  *
@@ -198794,24 +198795,21 @@ const generateEncryptionKey = () => randomBytes(KEY_LENGTH).toString('base64');
  */
 const installationKey = (installationId) => `installation:${installationId}:openai_api_key`;
 const SESSION = 'session';
-const encrypt = (plaintext, context) => {
-    const iv = randomBytes(IV_LENGTH);
-    const cipher = createCipheriv(ALGORITHM, masterKey(), iv);
-    cipher.setAAD(Buffer.from(context, 'utf8'));
-    const ciphertext = Buffer.concat([
-        cipher.update(plaintext, 'utf8'),
-        cipher.final(),
-    ]);
-    return [
-        crypto_VERSION,
-        iv.toString('base64url'),
-        cipher.getAuthTag().toString('base64url'),
-        ciphertext.toString('base64url'),
-    ].join('.');
-};
+
+;// CONCATENATED MODULE: ./src/crypto.ts
+
+
+/**
+ * The read path: turning a stored envelope back into a key.
+ *
+ * This is the only crypto the GitHub Action reaches. It is kept apart from the
+ * write path (crypto-write.ts) so the Action's bundle cannot contain the
+ * write path at all — see that file for what goes wrong when it does.
+ */
+
 const decrypt = (envelope, context) => {
     const parts = envelope.split('.');
-    if (parts.length !== 4 || parts[0] !== crypto_VERSION) {
+    if (parts.length !== 4 || parts[0] !== crypto_core_VERSION) {
         throw new Error('ciphertext is not a recognised envelope');
     }
     const [, iv, authTag, ciphertext] = parts;
@@ -198822,21 +198820,6 @@ const decrypt = (envelope, context) => {
         decipher.update(Buffer.from(ciphertext, 'base64url')),
         decipher.final(),
     ]).toString('utf8');
-};
-/**
- * Constant-time string comparison, for signed cookies and state parameters.
- *
- * timingSafeEqual throws on length mismatch, which would itself leak length,
- * so unequal lengths are compared against a same-length buffer first.
- */
-const safeEqual = (a, b) => {
-    const left = Buffer.from(a, 'utf8');
-    const right = Buffer.from(b, 'utf8');
-    if (left.length !== right.length) {
-        timingSafeEqual(left, left);
-        return false;
-    }
-    return timingSafeEqual(left, right);
 };
 
 ;// CONCATENATED MODULE: ./src/store.ts
@@ -198859,6 +198842,10 @@ const isConfigured = () => Boolean(process.env.DATABASE_URL);
  * src/bot.ts is also bundled into the GitHub Action, which has no database
  * and must not pay to initialise one. Loading lazily also keeps the driver
  * (ESM-only) out of the way of the CommonJS test transform.
+ *
+ * Exported for store-write.ts, which shares this connection rather than
+ * opening a second one. Not part of the store's public API: callers outside
+ * these two modules should use the functions below, not raw SQL.
  */
 const sql = () => store_awaiter(void 0, void 0, void 0, function* () {
     const url = process.env.DATABASE_URL;
@@ -198961,16 +198948,6 @@ const getView = (installationId) => store_awaiter(void 0, void 0, void 0, functi
         maxPatchLength: rows[0].max_patch_length,
         ignore: rows[0].ignore_paths,
     };
-});
-const putApiKey = (installationId, apiKey) => store_awaiter(void 0, void 0, void 0, function* () {
-    const encrypted = envelope.encrypt(apiKey, envelope.installationKey(installationId));
-    yield (yield sql()) `
-    INSERT INTO installation_settings (installation_id, openai_api_key)
-         VALUES (${installationId}, ${encrypted})
-    ON CONFLICT (installation_id)
-      DO UPDATE SET openai_api_key = ${encrypted},
-                    updated_at = now()
-  `;
 });
 const deleteApiKey = (installationId) => store_awaiter(void 0, void 0, void 0, function* () {
     yield (yield sql()) `
@@ -207328,7 +207305,7 @@ var __webpack_exports__ = {};
 // This entry need to be wrapped in an IIFE because it need to be isolated against other modules in the chunk.
 (() => {
 const { run } = __nccwpck_require__(93159);
-const { robot } = __nccwpck_require__(92985);
+const { robot } = __nccwpck_require__(95170);
 
 run(robot);
 

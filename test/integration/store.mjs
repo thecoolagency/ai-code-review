@@ -1,7 +1,8 @@
 // Exercises src/store.ts against a real Postgres, via the compiled ESM output.
 import assert from 'node:assert/strict';
 import * as store from '../../lib/src/store.js';
-import { generateEncryptionKey } from '../../lib/src/crypto.js';
+import { generateEncryptionKey } from '../../lib/src/crypto-write.js';
+import * as storeWrite from '../../lib/src/store-write.js';
 import postgres from 'postgres';
 import { requireThrowawayDatabase } from './guard.mjs';
 
@@ -29,7 +30,7 @@ assert.deepEqual(await store.getView(ID), { hasKey: false, maxPatchLength: null,
 ok.push('absent installation reads as unconfigured');
 
 // Store a key, then read it back decrypted.
-await store.putApiKey(ID, KEY);
+await storeWrite.putApiKey(ID, KEY);
 assert.equal((await store.getSettings(ID)).openaiApiKey, KEY);
 ok.push('key round-trips through the database');
 
@@ -52,7 +53,7 @@ assert.equal(withOptions.ignore, 'package-lock.json\naction/index.cjs');
 ok.push('saving options preserves the stored key');
 
 // Replacing the key keeps the options.
-await store.putApiKey(ID, 'sk-rotated-key-9876543210abcdef');
+await storeWrite.putApiKey(ID, 'sk-rotated-key-9876543210abcdef');
 const rotated = await store.getSettings(ID);
 assert.equal(rotated.openaiApiKey, 'sk-rotated-key-9876543210abcdef');
 assert.equal(rotated.maxPatchLength, 10000, 'rotating the key wiped the options');
@@ -66,7 +67,7 @@ assert.equal(removed.maxPatchLength, 10000);
 ok.push('removing the key keeps the row and options');
 
 // A row encrypted under a different master key must fail loudly, not silently.
-await store.putApiKey(ID, KEY);
+await storeWrite.putApiKey(ID, KEY);
 const realKey = process.env.ENCRYPTION_KEY;
 process.env.ENCRYPTION_KEY = generateEncryptionKey();
 await assert.rejects(() => store.getSettings(ID), 'rotated master key did not raise');
