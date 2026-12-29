@@ -78,4 +78,45 @@ describe('signing in from the wrong host', () => {
     expect(sent.body).not.toContain('<script>alert(1)</script>');
     expect(sent.body).toContain('&lt;script&gt;');
   });
+
+  /**
+   * The Host header is raw request input; the canonical host comes out of URL
+   * parsing. Comparing them literally rejected spellings that are the same
+   * host, so a check meant to catch previews turned away legitimate sign-ins.
+   * Raised on PR #6.
+   */
+  test.each([
+    ['uppercase', 'APP.EXAMPLE.COM'],
+    ['mixed case', 'App.Example.Com'],
+    ['an explicit default port', 'app.example.com:443'],
+  ])('%s is still the canonical host', async (_name, host) => {
+    const { res: r, sent } = res();
+    await handler(req(host), r);
+
+    expect(sent.location).toContain('github.com/login/oauth/authorize');
+    expect(sent.status).not.toBe(400);
+  });
+
+  // Fails closed: a host that cannot be shown to match is not let through,
+  // since the round trip would only fail later at the callback.
+  test.each([
+    ['unparseable', 'not a host'],
+    ['empty', ''],
+  ])('a %s Host is refused', async (_name, host) => {
+    const { res: r, sent } = res();
+    await handler(req(host), r);
+
+    expect(sent.status).toBe(400);
+    expect(sent.location).toBe('');
+  });
+
+  test('a misconfigured APP_BASE_URL explains itself instead of a bare 500', async () => {
+    process.env.APP_BASE_URL = 'not://a valid url at all';
+
+    const { res: r, sent } = res();
+    await handler(req('app.example.com'), r);
+
+    expect(sent.status).toBe(500);
+    expect(sent.body).toContain('APP_BASE_URL');
+  });
 });

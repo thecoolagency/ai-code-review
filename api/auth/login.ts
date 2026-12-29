@@ -10,6 +10,20 @@ import { baseUrl, redirect, sendHtml, setCookie } from '../../src/http.js';
 import { errorPage } from '../../src/settings-page.js';
 
 /** Starts the user-to-server OAuth flow for the settings page. */
+/**
+ * A host or URL reduced to the one spelling both sides can be compared in.
+ *
+ * Returns null rather than throwing, so a bad value becomes an explanation
+ * instead of a 500.
+ */
+const normalizedOrigin = (value: string): string | null => {
+  try {
+    return new URL(value.includes('//') ? value : `https://${value}`).host;
+  } catch {
+    return null;
+  }
+};
+
 export default async function handler(
   req: IncomingMessage,
   res: ServerResponse,
@@ -39,15 +53,46 @@ export default async function handler(
   // the production domain — whose message wrongly claimed a preview sign-in
   // would simply complete against production.
   const canonical = baseUrl(req);
-  const arrivedOn = req.headers.host;
+  const canonicalHost = normalizedOrigin(canonical);
 
-  if (arrivedOn && arrivedOn !== new URL(canonical).host) {
+  // APP_BASE_URL is operator input and reaches here unparsed. Without this a
+  // typo surfaced as an unexplained 500 from new URL() rather than as the
+  // configuration error it is.
+  if (canonicalHost === null) {
+    sendHtml(
+      res,
+      500,
+      errorPage(
+        `This deployment's APP_BASE_URL is not a valid URL, so it cannot ` +
+          `build the address GitHub must return to. Set it to the origin ` +
+          `the App is served from, such as https://example.com.`,
+      ),
+    );
+    return;
+  }
+
+  // Host is raw request input and is compared against a host that came out of
+  // URL parsing, so the two have to be normalized the same way before they can
+  // be compared at all. "EXAMPLE.com" and "example.com:443" are the canonical
+  // host, and a literal !== rejected both — turning a check meant to catch
+  // previews into one that turned away legitimate sign-ins. Parsing each side
+  // the same way folds case and strips the default port. Raised on PR #6
+  // against the commit that added the check.
+  const arrivedOn = req.headers.host;
+  const requestHost = arrivedOn ? normalizedOrigin(arrivedOn) : null;
+
+  // Fails closed. A missing or unparseable Host cannot be shown to match the
+  // one Callback URL registered on the App, and proceeding would spend the
+  // round trip to fail at the callback instead — which is the thing this
+  // check exists to avoid.
+  if (requestHost !== canonicalHost) {
     sendHtml(
       res,
       400,
       errorPage(
         `Sign in from ${canonical} instead. This request arrived on ` +
-          `${arrivedOn}, and GitHub can only return to the one Callback URL ` +
+          `${arrivedOn ?? 'a host it did not state'}, and GitHub can only ` +
+          `return to the one Callback URL ` +
           `registered on the App, so a sign-in started here cannot complete. ` +
           `Previews and alternate hostnames cannot sign in; set APP_BASE_URL ` +
           `if the canonical origin shown here is wrong.`,

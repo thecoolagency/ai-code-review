@@ -4,8 +4,17 @@
  *
  * Keys are encrypted with AES-256-GCM under a master key held in the
  * ENCRYPTION_KEY environment variable, never in the database. GCM is
- * authenticated, so a row tampered with in the database fails to decrypt
- * rather than yielding attacker-chosen plaintext.
+ * authenticated, so a row edited in the database fails to decrypt rather
+ * than yielding attacker-chosen plaintext.
+ *
+ * What that does not cover, since the claim is easy to over-read: someone who
+ * can write to the table can still delete a row, and can still put back an
+ * older envelope that was genuinely encrypted for the same installation —
+ * both are authentic ciphertexts, so neither is detectable here. Rolling a
+ * customer back to a key they have since replaced would need a version
+ * counter inside the envelope, which this does not have. Raised on PR #6.
+ * Forging a new value, moving one between installations, or editing one in
+ * place are all caught.
  *
  * Every envelope is also bound to where it is stored, by passing that as
  * additional authenticated data. Authentication alone says a ciphertext was
