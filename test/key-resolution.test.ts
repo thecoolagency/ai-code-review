@@ -356,7 +356,9 @@ describe('per-installation review options', () => {
       // behave as if it were absent rather than as if it were zero.
       expect(mockCodeReview).toHaveBeenCalled();
       expect(warn).toHaveBeenCalledWith(
-        expect.stringContaining('MAX_PATCH_LENGTH is not a positive number'),
+        expect.stringContaining(
+          'MAX_PATCH_LENGTH is not a positive whole number',
+        ),
       );
     } finally {
       warn.mockRestore();

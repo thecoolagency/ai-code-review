@@ -189,6 +189,51 @@ describe('crypto', () => {
     });
   });
 
+  /**
+   * Node accepts an 11-byte IV and an 8-byte auth tag for AES-256-GCM without
+   * complaint, and base64url decoding drops bad characters rather than
+   * throwing, so a mangled field used to reach the cipher as a short buffer
+   * and fail confusingly at final(). A truncated tag also weakens the
+   * authentication the whole scheme rests on. Raised by a reviewer on PR #6.
+   */
+  describe('malformed envelopes', () => {
+    const parts = () => encrypt('sk-customer', CTX).split('.');
+
+    test('rejects a short IV', () => {
+      const [v, iv, tag, body] = parts();
+      const short = Buffer.from(iv, 'base64url').subarray(0, 11);
+
+      expect(() =>
+        decrypt([v, short.toString('base64url'), tag, body].join('.'), CTX),
+      ).toThrow(/11-byte IV, expected 12/);
+    });
+
+    test('rejects a truncated authentication tag', () => {
+      const [v, iv, tag, body] = parts();
+      const short = Buffer.from(tag, 'base64url').subarray(0, 8);
+
+      expect(() =>
+        decrypt([v, iv, short.toString('base64url'), body].join('.'), CTX),
+      ).toThrow(/8-byte authentication tag, expected 16/);
+    });
+
+    test('rejects an envelope with no ciphertext', () => {
+      const [v, iv, tag] = parts();
+
+      expect(() => decrypt([v, iv, tag, ''].join('.'), CTX)).toThrow(
+        /carries no ciphertext/,
+      );
+    });
+
+    test('still rejects an unknown version', () => {
+      const [, iv, tag, body] = parts();
+
+      expect(() => decrypt(['v2', iv, tag, body].join('.'), CTX)).toThrow(
+        /not a recognised envelope/,
+      );
+    });
+  });
+
   describe('safeEqual', () => {
     test('compares equal strings', () => {
       expect(safeEqual('abc', 'abc')).toBe(true);

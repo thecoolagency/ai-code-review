@@ -27,7 +27,14 @@ export declare const isConfigured: () => boolean;
  * these two modules should use the functions below, not raw SQL.
  */
 export declare const sql: () => Promise<Sql>;
-/** Close the pool. For tests and graceful shutdown. */
+/**
+ * Close the pool. For tests and graceful shutdown.
+ *
+ * Shutdown is not terminal: a sql() after this opens a fresh connection, which
+ * is what the tests rely on. What it guarantees is that every client opened
+ * before this call is ended — including one still being opened — and that it
+ * never ends a client belonging to a later call.
+ */
 export declare const close: () => Promise<void>;
 /**
  * Settings for one installation, or null when the store is not configured or

@@ -21,6 +21,7 @@
 export declare const ALGORITHM = "aes-256-gcm";
 export declare const IV_LENGTH = 12;
 export declare const KEY_LENGTH = 32;
+export declare const TAG_LENGTH = 16;
 export declare const VERSION = "v1";
 export declare class EncryptionKeyError extends Error {
 }

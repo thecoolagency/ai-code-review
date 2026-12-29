@@ -29,6 +29,18 @@ type Row = {
 let client: Sql | null = null;
 let connecting: Promise<Sql> | null = null;
 
+/**
+ * Bumped by every close(), so a connect can tell whether the store was shut
+ * down while it was still opening.
+ *
+ * Without it, close() and a concurrent sql() fight over one `client` slot: the
+ * connect in flight at shutdown resolves and assigns `client`, a request
+ * arriving mid-shutdown assigns over it, and close() then ends whichever
+ * happens to be there — leaking the first and closing the one that request is
+ * about to use. Raised by a reviewer on PR #6; reproduced before fixing.
+ */
+let generation = 0;
+
 export const isConfigured = (): boolean => Boolean(process.env.DATABASE_URL);
 
 /**
@@ -58,6 +70,8 @@ export const sql = async (): Promise<Sql> => {
   // construct a client; one would then be overwritten and leak its
   // connection, which is exactly what max: 1 is meant to prevent.
   if (!connecting) {
+    const startedIn = generation;
+
     connecting = import('postgres').then(({ default: postgres }) => {
       const created = postgres(url, {
         // One connection per function instance. Point DATABASE_URL at the
@@ -73,6 +87,17 @@ export const sql = async (): Promise<Sql> => {
         onnotice: () => {},
       });
 
+      // close() ran while this connect was in flight. Caching it now would
+      // either leak it, or have close() end a client a later request is
+      // already waiting on. Hand it back to the driver and fail this call
+      // instead: whoever asked can ask again, and will get a connection from
+      // the current generation.
+      if (startedIn !== generation) {
+        void created.end({ timeout: 5 });
+
+        throw new Error('the settings store was closed while connecting');
+      }
+
       client = created;
 
       return created;
@@ -87,26 +112,42 @@ export const sql = async (): Promise<Sql> => {
   return connecting;
 };
 
-/** Close the pool. For tests and graceful shutdown. */
+/**
+ * Close the pool. For tests and graceful shutdown.
+ *
+ * Shutdown is not terminal: a sql() after this opens a fresh connection, which
+ * is what the tests rely on. What it guarantees is that every client opened
+ * before this call is ended — including one still being opened — and that it
+ * never ends a client belonging to a later call.
+ */
 export const close = async (): Promise<void> => {
-  // Clear the cached promise as well, or the next call would hand back the
-  // client this one just closed.
+  // Everything opened up to here belongs to the generation being shut down.
+  generation += 1;
+
+  // Take both the cached promise and the cached client now, before any
+  // awaiting. Reading `client` after the await instead is what made the first
+  // attempt at this wrong: a request arriving mid-shutdown fills the slot
+  // while close() is waiting, and close() then ends that one — the connection
+  // its caller is about to use — rather than the one it set out to close.
   const pending = connecting;
+  const closing = client;
+
   connecting = null;
 
-  // Wait for a connect that has started but not yet assigned `client`. Without
-  // this, close() finds `client` null, returns reporting a shut pool, and the
-  // abandoned promise then resolves and caches a live connection that nothing
-  // will ever close. A cold start that is torn down while still connecting
-  // lands in exactly that window. A connect that failed leaves nothing to
-  // close, so its rejection is not an error here.
+  if (closing) {
+    client = null;
+  }
+
+  // Wait for a connect from the generation just closed. It ends itself on
+  // finding that generation gone, so this waits for that to happen rather
+  // than closing anything here. Without the wait, close() could return while
+  // a connection it is responsible for is still being opened. A connect that
+  // failed leaves nothing to close, so its rejection is not an error here.
   if (pending) {
     await pending.catch(() => {});
   }
 
-  if (client) {
-    const closing = client;
-    client = null;
+  if (closing) {
     await closing.end({ timeout: 5 });
   }
 };

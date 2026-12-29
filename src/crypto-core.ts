@@ -22,6 +22,7 @@
 export const ALGORITHM = 'aes-256-gcm';
 export const IV_LENGTH = 12; // 96 bits, the size GCM is specified for
 export const KEY_LENGTH = 32; // 256 bits
+export const TAG_LENGTH = 16; // GCM's full tag; a shorter one weakens it
 export const VERSION = 'v1';
 
 export class EncryptionKeyError extends Error {}

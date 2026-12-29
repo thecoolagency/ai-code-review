@@ -50,10 +50,12 @@ const patchLimit = (
 
   const parsed = Number(raw);
 
-  if (!Number.isFinite(parsed) || parsed <= 0) {
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
     // Name the source: an operator reading this needs to know whether to fix
     // a deployment variable or an installation's saved settings.
-    console.warn(`${source} is not a positive number, ignoring it: ${raw}`);
+    console.warn(
+      `${source} is not a positive whole number, ignoring it: ${raw}`,
+    );
 
     return Infinity;
   }

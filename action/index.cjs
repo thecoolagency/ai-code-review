@@ -198749,6 +198749,7 @@ var external_node_crypto_ = __nccwpck_require__(6005);
 const ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 12; // 96 bits, the size GCM is specified for
 const KEY_LENGTH = 32; // 256 bits
+const TAG_LENGTH = 16; // GCM's full tag; a shorter one weakens it
 const crypto_core_VERSION = 'v1';
 class EncryptionKeyError extends Error {
 }
@@ -198826,13 +198827,29 @@ const decrypt = (envelope, context) => {
         throw new Error('ciphertext is not a recognised envelope');
     }
     const [, iv, authTag, ciphertext] = parts;
-    const decipher = (0,external_node_crypto_.createDecipheriv)(ALGORITHM, masterKey(), Buffer.from(iv, 'base64url'));
+    // Check the sizes before handing them to the cipher. Node accepts an
+    // 11-byte IV and an 8-byte tag for AES-256-GCM without complaint, and a
+    // truncated tag weakens the authentication this whole scheme rests on —
+    // forgery resistance drops with every byte dropped. base64url decoding is
+    // permissive too, so a mangled field arrives as a short buffer rather than
+    // an error. Rejecting here turns all of that into one clear failure instead
+    // of a confusing one at final(). Raised by a reviewer on PR #6.
+    const ivBytes = Buffer.from(iv, 'base64url');
+    const tagBytes = Buffer.from(authTag, 'base64url');
+    const bodyBytes = Buffer.from(ciphertext, 'base64url');
+    if (ivBytes.length !== IV_LENGTH) {
+        throw new Error(`ciphertext envelope has a ${ivBytes.length}-byte IV, expected ${IV_LENGTH}`);
+    }
+    if (tagBytes.length !== TAG_LENGTH) {
+        throw new Error(`ciphertext envelope has a ${tagBytes.length}-byte authentication tag, expected ${TAG_LENGTH}`);
+    }
+    if (bodyBytes.length === 0) {
+        throw new Error('ciphertext envelope carries no ciphertext');
+    }
+    const decipher = (0,external_node_crypto_.createDecipheriv)(ALGORITHM, masterKey(), ivBytes);
     decipher.setAAD(Buffer.from(context, 'utf8'));
-    decipher.setAuthTag(Buffer.from(authTag, 'base64url'));
-    return Buffer.concat([
-        decipher.update(Buffer.from(ciphertext, 'base64url')),
-        decipher.final(),
-    ]).toString('utf8');
+    decipher.setAuthTag(tagBytes);
+    return Buffer.concat([decipher.update(bodyBytes), decipher.final()]).toString('utf8');
 };
 
 ;// CONCATENATED MODULE: ./src/store.ts
@@ -198848,6 +198865,17 @@ var store_awaiter = (undefined && undefined.__awaiter) || function (thisArg, _ar
 
 let client = null;
 let connecting = null;
+/**
+ * Bumped by every close(), so a connect can tell whether the store was shut
+ * down while it was still opening.
+ *
+ * Without it, close() and a concurrent sql() fight over one `client` slot: the
+ * connect in flight at shutdown resolves and assigns `client`, a request
+ * arriving mid-shutdown assigns over it, and close() then ends whichever
+ * happens to be there — leaking the first and closing the one that request is
+ * about to use. Raised by a reviewer on PR #6; reproduced before fixing.
+ */
+let generation = 0;
 const isConfigured = () => Boolean(process.env.DATABASE_URL);
 /**
  * The driver is imported on first use, not at module load.
@@ -198873,6 +198901,7 @@ const sql = () => store_awaiter(void 0, void 0, void 0, function* () {
     // construct a client; one would then be overwritten and leak its
     // connection, which is exactly what max: 1 is meant to prevent.
     if (!connecting) {
+        const startedIn = generation;
         connecting = __nccwpck_require__.e(/* import() */ 552).then(__nccwpck_require__.bind(__nccwpck_require__, 72552)).then(({ default: postgres }) => {
             const created = postgres(url, {
                 // One connection per function instance. Point DATABASE_URL at the
@@ -198887,6 +198916,15 @@ const sql = () => store_awaiter(void 0, void 0, void 0, function* () {
                 prepare: false,
                 onnotice: () => { },
             });
+            // close() ran while this connect was in flight. Caching it now would
+            // either leak it, or have close() end a client a later request is
+            // already waiting on. Hand it back to the driver and fail this call
+            // instead: whoever asked can ask again, and will get a connection from
+            // the current generation.
+            if (startedIn !== generation) {
+                void created.end({ timeout: 5 });
+                throw new Error('the settings store was closed while connecting');
+            }
             client = created;
             return created;
         });
@@ -198897,24 +198935,37 @@ const sql = () => store_awaiter(void 0, void 0, void 0, function* () {
     }
     return connecting;
 });
-/** Close the pool. For tests and graceful shutdown. */
+/**
+ * Close the pool. For tests and graceful shutdown.
+ *
+ * Shutdown is not terminal: a sql() after this opens a fresh connection, which
+ * is what the tests rely on. What it guarantees is that every client opened
+ * before this call is ended — including one still being opened — and that it
+ * never ends a client belonging to a later call.
+ */
 const store_close = () => store_awaiter(void 0, void 0, void 0, function* () {
-    // Clear the cached promise as well, or the next call would hand back the
-    // client this one just closed.
+    // Everything opened up to here belongs to the generation being shut down.
+    generation += 1;
+    // Take both the cached promise and the cached client now, before any
+    // awaiting. Reading `client` after the await instead is what made the first
+    // attempt at this wrong: a request arriving mid-shutdown fills the slot
+    // while close() is waiting, and close() then ends that one — the connection
+    // its caller is about to use — rather than the one it set out to close.
     const pending = connecting;
+    const closing = client;
     connecting = null;
-    // Wait for a connect that has started but not yet assigned `client`. Without
-    // this, close() finds `client` null, returns reporting a shut pool, and the
-    // abandoned promise then resolves and caches a live connection that nothing
-    // will ever close. A cold start that is torn down while still connecting
-    // lands in exactly that window. A connect that failed leaves nothing to
-    // close, so its rejection is not an error here.
+    if (closing) {
+        client = null;
+    }
+    // Wait for a connect from the generation just closed. It ends itself on
+    // finding that generation gone, so this waits for that to happen rather
+    // than closing anything here. Without the wait, close() could return while
+    // a connection it is responsible for is still being opened. A connect that
+    // failed leaves nothing to close, so its rejection is not an error here.
     if (pending) {
         yield pending.catch(() => { });
     }
-    if (client) {
-        const closing = client;
-        client = null;
+    if (closing) {
         yield closing.end({ timeout: 5 });
     }
 });
@@ -199041,10 +199092,10 @@ const patchLimit = (raw, source) => {
         return Infinity;
     }
     const parsed = Number(raw);
-    if (!Number.isFinite(parsed) || parsed <= 0) {
+    if (!Number.isSafeInteger(parsed) || parsed <= 0) {
         // Name the source: an operator reading this needs to know whether to fix
         // a deployment variable or an installation's saved settings.
-        console.warn(`${source} is not a positive number, ignoring it: ${raw}`);
+        console.warn(`${source} is not a positive whole number, ignoring it: ${raw}`);
         return Infinity;
     }
     return parsed;
