@@ -119,4 +119,63 @@ describe('signing in from the wrong host', () => {
     expect(sent.status).toBe(500);
     expect(sent.body).toContain('APP_BASE_URL');
   });
+
+  /**
+   * The host check was circular when nothing configured an origin: baseUrl
+   * fell back to the request's own Host header, so the arriving Host became
+   * the canonical origin and matched itself. Measured on PR #6 — this exact
+   * request returned 302 with
+   * redirect_uri=https%3A%2F%2Fattacker.example%2Fapi%2Fauth%2Fcallback.
+   * GitHub refuses a redirect_uri that is not the registered Callback URL, so
+   * nothing was taken over, but the check reported coverage it did not have.
+   */
+  test('an unconfigured deployment refuses instead of trusting Host', async () => {
+    delete process.env.APP_BASE_URL;
+    const { res: r, sent } = res();
+
+    await handler(req('attacker.example'), r);
+
+    expect(sent.status).toBe(500);
+    expect(sent.location).toBe('');
+    expect(sent.body).toContain('APP_BASE_URL');
+    // The supplied host must not come back as the origin to trust.
+    expect(sent.body).not.toContain('attacker.example');
+  });
+
+  test('a blank APP_BASE_URL is not a configured origin', async () => {
+    process.env.APP_BASE_URL = '   ';
+    const { res: r, sent } = res();
+
+    await handler(req('attacker.example'), r);
+
+    expect(sent.status).toBe(500);
+    expect(sent.location).toBe('');
+  });
+
+  describe('a Vercel production domain is a configured origin', () => {
+    beforeEach(() => {
+      delete process.env.APP_BASE_URL;
+      process.env.VERCEL_PROJECT_PRODUCTION_URL = 'app.vercel.app';
+    });
+
+    test('its own host proceeds to GitHub', async () => {
+      const { res: r, sent } = res();
+
+      await handler(req('app.vercel.app'), r);
+
+      expect(sent.status).toBe(302);
+      expect(sent.location).toContain(
+        encodeURIComponent('https://app.vercel.app/api/auth/callback'),
+      );
+    });
+
+    test('a preview host is still refused', async () => {
+      const { res: r, sent } = res();
+
+      await handler(req('app-git-branch-team.vercel.app'), r);
+
+      expect(sent.status).toBe(400);
+      expect(sent.location).toBe('');
+    });
+  });
 });

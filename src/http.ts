@@ -72,9 +72,24 @@ export const setCookie = (res: ServerResponse, cookie: Cookie): void => {
 export const clearCookie = (res: ServerResponse, name: string): void =>
   setCookie(res, { name, value: '', maxAge: 0 });
 
-/** The deployment's own origin, used to build OAuth redirect URLs. */
-export const baseUrl = (req: IncomingMessage): string => {
-  const configured = process.env.APP_BASE_URL;
+/**
+ * The origin this deployment was configured to serve from, or null when
+ * nothing configures one.
+ *
+ * Separate from baseUrl because the difference is load-bearing at the OAuth
+ * entry point. A configured origin is a fact about the deployment; one
+ * derived from the request's Host header is a claim made by whoever sent the
+ * request. /api/auth/login compares the arriving Host against the canonical
+ * origin, so taking that origin from baseUrl made the comparison circular:
+ * with nothing configured, an arbitrary Host became the canonical origin and
+ * matched itself, and the check it is there to perform did nothing. Measured
+ * on PR #6 — the redirect_uri came back built from the supplied Host.
+ *
+ * Trimmed, because APP_BASE_URL=" " is truthy and would otherwise be treated
+ * as a configured origin. config-check already treats it as unset.
+ */
+export const configuredOrigin = (): string | null => {
+  const configured = process.env.APP_BASE_URL?.trim();
 
   if (configured) {
     return configured.replace(/\/$/, '');
@@ -110,8 +125,22 @@ export const baseUrl = (req: IncomingMessage): string => {
   const vercelHost =
     process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL;
 
-  if (vercelHost) {
-    return `https://${vercelHost}`;
+  return vercelHost ? `https://${vercelHost}` : null;
+};
+
+/**
+ * The deployment's own origin, falling back to the request's Host header.
+ *
+ * The fallback is a convenience for building links on a deployment behind a
+ * single trusted proxy, and it trusts the caller. Anywhere that must not —
+ * the OAuth entry point above all — calls configuredOrigin and handles null
+ * itself rather than accepting a host the caller chose.
+ */
+export const baseUrl = (req: IncomingMessage): string => {
+  const configured = configuredOrigin();
+
+  if (configured !== null) {
+    return configured;
   }
 
   const host = req.headers.host ?? 'localhost:3000';

@@ -12,7 +12,31 @@ export declare const parseCookies: (req: IncomingMessage) => Record<string, stri
 export declare const serializeCookie: (cookie: Cookie) => string;
 export declare const setCookie: (res: ServerResponse, cookie: Cookie) => void;
 export declare const clearCookie: (res: ServerResponse, name: string) => void;
-/** The deployment's own origin, used to build OAuth redirect URLs. */
+/**
+ * The origin this deployment was configured to serve from, or null when
+ * nothing configures one.
+ *
+ * Separate from baseUrl because the difference is load-bearing at the OAuth
+ * entry point. A configured origin is a fact about the deployment; one
+ * derived from the request's Host header is a claim made by whoever sent the
+ * request. /api/auth/login compares the arriving Host against the canonical
+ * origin, so taking that origin from baseUrl made the comparison circular:
+ * with nothing configured, an arbitrary Host became the canonical origin and
+ * matched itself, and the check it is there to perform did nothing. Measured
+ * on PR #6 — the redirect_uri came back built from the supplied Host.
+ *
+ * Trimmed, because APP_BASE_URL=" " is truthy and would otherwise be treated
+ * as a configured origin. config-check already treats it as unset.
+ */
+export declare const configuredOrigin: () => string | null;
+/**
+ * The deployment's own origin, falling back to the request's Host header.
+ *
+ * The fallback is a convenience for building links on a deployment behind a
+ * single trusted proxy, and it trusts the caller. Anywhere that must not —
+ * the OAuth entry point above all — calls configuredOrigin and handles null
+ * itself rather than accepting a host the caller chose.
+ */
 export declare const baseUrl: (req: IncomingMessage) => string;
 /**
  * Read a form-encoded body into key/value pairs.

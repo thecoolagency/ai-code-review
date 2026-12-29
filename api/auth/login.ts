@@ -6,7 +6,12 @@ import {
   isOAuthConfigured,
   STATE_COOKIE,
 } from '../../src/github-auth.js';
-import { baseUrl, redirect, sendHtml, setCookie } from '../../src/http.js';
+import {
+  configuredOrigin,
+  redirect,
+  sendHtml,
+  setCookie,
+} from '../../src/http.js';
 import { errorPage } from '../../src/settings-page.js';
 
 /** Starts the user-to-server OAuth flow for the settings page. */
@@ -52,7 +57,32 @@ export default async function handler(
   // spending it. Raised on PR #6 against the commit that started preferring
   // the production domain — whose message wrongly claimed a preview sign-in
   // would simply complete against production.
-  const canonical = baseUrl(req);
+  // configuredOrigin, not baseUrl. baseUrl falls back to the request's own
+  // Host header, which made this check circular: with nothing configured, the
+  // arriving Host became the canonical origin and matched itself, so every
+  // host was accepted and the redirect_uri was built from whatever was sent.
+  // GitHub refuses a redirect_uri that is not the registered Callback URL, so
+  // this was not an account takeover, but a check that silently does nothing
+  // is worse than no check — it reads as covered. Measured on PR #6.
+  const canonical = configuredOrigin();
+
+  // Fails closed. Without a configured origin there is no fact to compare the
+  // arriving Host against, and the only thing left to compare it with is
+  // itself. An operator who has not set APP_BASE_URL gets told so here rather
+  // than finding out from GitHub at the end of the round trip.
+  if (canonical === null) {
+    sendHtml(
+      res,
+      500,
+      errorPage(
+        `This deployment has no canonical origin configured, so it cannot ` +
+          `tell which host a sign-in may start from. Set APP_BASE_URL to the ` +
+          `origin the App is served from, such as https://example.com.`,
+      ),
+    );
+    return;
+  }
+
   const canonicalHost = normalizedOrigin(canonical);
 
   // APP_BASE_URL is operator input and reaches here unparsed. Without this a
