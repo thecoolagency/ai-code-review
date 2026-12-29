@@ -198896,8 +198896,15 @@ const configProblems = (env = process.env) => {
     }
     return problems;
 };
+let alreadyReported = false;
 /**
- * Log any problems once, at load.
+ * Log any problems, once per process.
+ *
+ * The "once" is enforced rather than assumed. robot() is called once in a
+ * running deployment, but not in tests or in any setup that builds the app
+ * more than once, and a doc comment claiming behaviour the code does not
+ * guarantee is how a reader gets misled. The problems are still returned on
+ * every call, so a caller can act on them; only the logging is suppressed.
  *
  * Deliberately not fatal. These routes are serverless functions: throwing
  * here would take down the webhook handler too, so a deployment that cannot
@@ -198905,8 +198912,16 @@ const configProblems = (env = process.env) => {
  * keys are already stored. Logging loudly leaves the working half working.
  * `npm run doctor` is the fail-loudly version, for use before traffic.
  */
+/** Let a test observe the logging again. Not used in production. */
+const resetConfigReporting = () => {
+    alreadyReported = false;
+};
 const reportConfigProblems = (env = process.env) => {
     const problems = configProblems(env);
+    if (alreadyReported) {
+        return problems;
+    }
+    alreadyReported = true;
     for (const problem of problems) {
         const line = `[config] ${problem.message}`;
         if (problem.level === 'error') {
@@ -199053,7 +199068,7 @@ const sql = () => store_awaiter(void 0, void 0, void 0, function* () {
     // connection, which is exactly what max: 1 is meant to prevent.
     if (!connecting) {
         const startedIn = generation;
-        connecting = __nccwpck_require__.e(/* import() */ 552).then(__nccwpck_require__.bind(__nccwpck_require__, 72552)).then(({ default: postgres }) => {
+        const attempt = __nccwpck_require__.e(/* import() */ 552).then(__nccwpck_require__.bind(__nccwpck_require__, 72552)).then(({ default: postgres }) => {
             const created = postgres(url, {
                 // One connection per function instance. Point DATABASE_URL at the
                 // provider's pooled endpoint (pgbouncer) rather than raising this:
@@ -199079,9 +199094,26 @@ const sql = () => store_awaiter(void 0, void 0, void 0, function* () {
             client = created;
             return created;
         });
-        // A failed import must not be cached, or the process can never connect.
-        connecting.catch(() => {
-            connecting = null;
+        connecting = attempt;
+        // A failed import or connect must not stay cached, or the process can
+        // never connect again. Clear it only while it is still the current
+        // attempt: close() may have cleared it already, and a later sql() may
+        // have put its own attempt there, which this one has no business
+        // discarding. Doing it unconditionally would strand a connect another
+        // caller is awaiting — the next call would find both `client` and
+        // `connecting` empty and open a second client, which is what max: 1
+        // exists to prevent.
+        //
+        // The generation guard above makes a stale attempt always reject, so this
+        // handler now runs after every close() that catches a connect in flight,
+        // where before it ran only on a genuine failure. Raised on PR #6; the
+        // interleaving needed to observe it could not be reproduced, because the
+        // replacement attempt resolves from the module cache before this handler
+        // runs. Guarded because it is correct, not because a test caught it.
+        void attempt.catch(() => {
+            if (connecting === attempt) {
+                connecting = null;
+            }
         });
     }
     return connecting;

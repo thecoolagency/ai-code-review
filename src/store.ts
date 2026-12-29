@@ -72,40 +72,60 @@ export const sql = async (): Promise<Sql> => {
   if (!connecting) {
     const startedIn = generation;
 
-    connecting = import('postgres').then(({ default: postgres }) => {
-      const created = postgres(url, {
-        // One connection per function instance. Point DATABASE_URL at the
-        // provider's pooled endpoint (pgbouncer) rather than raising this:
-        // serverless scales by instance count, so a per-instance pool just
-        // multiplies the connections the database has to hold open.
-        max: 1,
-        idle_timeout: 20,
-        connect_timeout: 10,
-        // Prepared statements are not supported through most poolers in
-        // transaction mode.
-        prepare: false,
-        onnotice: () => {},
-      });
+    const attempt: Promise<Sql> = import('postgres').then(
+      ({ default: postgres }) => {
+        const created = postgres(url, {
+          // One connection per function instance. Point DATABASE_URL at the
+          // provider's pooled endpoint (pgbouncer) rather than raising this:
+          // serverless scales by instance count, so a per-instance pool just
+          // multiplies the connections the database has to hold open.
+          max: 1,
+          idle_timeout: 20,
+          connect_timeout: 10,
+          // Prepared statements are not supported through most poolers in
+          // transaction mode.
+          prepare: false,
+          onnotice: () => {},
+        });
 
-      // close() ran while this connect was in flight. Caching it now would
-      // either leak it, or have close() end a client a later request is
-      // already waiting on. Hand it back to the driver and fail this call
-      // instead: whoever asked can ask again, and will get a connection from
-      // the current generation.
-      if (startedIn !== generation) {
-        void created.end({ timeout: 5 });
+        // close() ran while this connect was in flight. Caching it now would
+        // either leak it, or have close() end a client a later request is
+        // already waiting on. Hand it back to the driver and fail this call
+        // instead: whoever asked can ask again, and will get a connection from
+        // the current generation.
+        if (startedIn !== generation) {
+          void created.end({ timeout: 5 });
 
-        throw new Error('the settings store was closed while connecting');
+          throw new Error('the settings store was closed while connecting');
+        }
+
+        client = created;
+
+        return created;
+      },
+    );
+
+    connecting = attempt;
+
+    // A failed import or connect must not stay cached, or the process can
+    // never connect again. Clear it only while it is still the current
+    // attempt: close() may have cleared it already, and a later sql() may
+    // have put its own attempt there, which this one has no business
+    // discarding. Doing it unconditionally would strand a connect another
+    // caller is awaiting — the next call would find both `client` and
+    // `connecting` empty and open a second client, which is what max: 1
+    // exists to prevent.
+    //
+    // The generation guard above makes a stale attempt always reject, so this
+    // handler now runs after every close() that catches a connect in flight,
+    // where before it ran only on a genuine failure. Raised on PR #6; the
+    // interleaving needed to observe it could not be reproduced, because the
+    // replacement attempt resolves from the module cache before this handler
+    // runs. Guarded because it is correct, not because a test caught it.
+    void attempt.catch(() => {
+      if (connecting === attempt) {
+        connecting = null;
       }
-
-      client = created;
-
-      return created;
-    });
-
-    // A failed import must not be cached, or the process can never connect.
-    connecting.catch(() => {
-      connecting = null;
     });
   }
 

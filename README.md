@@ -78,16 +78,16 @@ new path, since that is the one GitHub reports.
 
 ### Hosting the App
 
-| Variable                                   | Description                                                                                                                                                                                |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `APP_ID`, `PRIVATE_KEY`, `WEBHOOK_SECRET`  | The GitHub App's own credentials, read by Probot.                                                                                                                                          |
-| `DATABASE_URL`                             | Postgres holding per-installation settings. Setting this puts the deployment in multi-tenant mode. Use the provider's **pooled** connection string.                                        |
-| `ENCRYPTION_KEY`                           | 32 random bytes, base64. Encrypts stored API keys and the session cookie. Generate with `npm run generate-key`. **Back this up — see below.**                                              |
-| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | The App's OAuth credentials, for signing in to the settings page.                                                                                                                          |
-| `APP_BASE_URL`                             | The deployment's public origin, e.g. `https://example.vercel.app`. Used to build the OAuth redirect and to link to the settings page from comments. Inferred from `VERCEL_URL` when unset. |
-| `OPENAI_API_KEY`                           | A single shared key. **See the warning below.**                                                                                                                                            |
-| `ALLOW_SHARED_KEY`                         | Set to `true` to permit `OPENAI_API_KEY` even when `DATABASE_URL` is set.                                                                                                                  |
-| `GITHUB_API_URL`, `GITHUB_SERVER_URL`      | Point the App at a GitHub Enterprise Server instance.                                                                                                                                      |
+| Variable                                   | Description                                                                                                                                                                                                |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `APP_ID`, `PRIVATE_KEY`, `WEBHOOK_SECRET`  | The GitHub App's own credentials, read by Probot.                                                                                                                                                          |
+| `DATABASE_URL`                             | Postgres holding per-installation settings. Setting this puts the deployment in multi-tenant mode. Use the provider's **pooled** connection string.                                                        |
+| `ENCRYPTION_KEY`                           | 32 random **bytes**, base64 — a 44-character string ending in `=`, not 32 characters. Encrypts stored API keys and the session cookie. Generate with `npm run generate-key`. **Back this up — see below.** |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | The App's OAuth credentials, for signing in to the settings page.                                                                                                                                          |
+| `APP_BASE_URL`                             | The deployment's public origin, e.g. `https://example.vercel.app`. Used to build the OAuth redirect and to link to the settings page from comments. Inferred from `VERCEL_URL` when unset.                 |
+| `OPENAI_API_KEY`                           | A single shared key. **See the warning below.**                                                                                                                                                            |
+| `ALLOW_SHARED_KEY`                         | Set to `true` to permit `OPENAI_API_KEY` even when `DATABASE_URL` is set.                                                                                                                                  |
+| `GITHUB_API_URL`, `GITHUB_SERVER_URL`      | Point the App at a GitHub Enterprise Server instance.                                                                                                                                                      |
 
 > **Do not set `OPENAI_API_KEY` on a multi-tenant deployment.** It would bill
 > every installation's reviews to one account. When `DATABASE_URL` is set the
@@ -138,6 +138,13 @@ who takes the deletion promise seriously should run such a job; GitHub
 [documents one][redeliver].
 
 [redeliver]: https://docs.github.com/en/webhooks/using-webhooks/automatically-redelivering-failed-deliveries-for-a-github-app-webhook
+
+> **Upgrading:** `MAX_PATCH_LENGTH` now defaults to `100000` characters
+> rather than to no limit. A deployment that never set it will start skipping
+> files whose patch is larger than that — in practice lockfiles, minified
+> bundles and generated code, where a review is worthless and the bill is
+> largest, but the change is real and silent. Set
+> `MAX_PATCH_LENGTH=unlimited` to keep the old behaviour.
 
 > **Upgrading:** earlier versions also read an `OPENAI_API_KEY` repository
 > _Actions variable_ as a fallback. That path is gone — a repository variable

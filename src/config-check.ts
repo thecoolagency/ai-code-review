@@ -169,8 +169,16 @@ export const configProblems = (
   return problems;
 };
 
+let alreadyReported = false;
+
 /**
- * Log any problems once, at load.
+ * Log any problems, once per process.
+ *
+ * The "once" is enforced rather than assumed. robot() is called once in a
+ * running deployment, but not in tests or in any setup that builds the app
+ * more than once, and a doc comment claiming behaviour the code does not
+ * guarantee is how a reader gets misled. The problems are still returned on
+ * every call, so a caller can act on them; only the logging is suppressed.
  *
  * Deliberately not fatal. These routes are serverless functions: throwing
  * here would take down the webhook handler too, so a deployment that cannot
@@ -178,10 +186,21 @@ export const configProblems = (
  * keys are already stored. Logging loudly leaves the working half working.
  * `npm run doctor` is the fail-loudly version, for use before traffic.
  */
+/** Let a test observe the logging again. Not used in production. */
+export const resetConfigReporting = (): void => {
+  alreadyReported = false;
+};
+
 export const reportConfigProblems = (
   env: NodeJS.ProcessEnv = process.env,
 ): Problem[] => {
   const problems = configProblems(env);
+
+  if (alreadyReported) {
+    return problems;
+  }
+
+  alreadyReported = true;
 
   for (const problem of problems) {
     const line = `[config] ${problem.message}`;

@@ -27,7 +27,13 @@ export type Problem = {
 };
 export declare const configProblems: (env?: NodeJS.ProcessEnv) => Problem[];
 /**
- * Log any problems once, at load.
+ * Log any problems, once per process.
+ *
+ * The "once" is enforced rather than assumed. robot() is called once in a
+ * running deployment, but not in tests or in any setup that builds the app
+ * more than once, and a doc comment claiming behaviour the code does not
+ * guarantee is how a reader gets misled. The problems are still returned on
+ * every call, so a caller can act on them; only the logging is suppressed.
  *
  * Deliberately not fatal. These routes are serverless functions: throwing
  * here would take down the webhook handler too, so a deployment that cannot
@@ -35,4 +41,6 @@ export declare const configProblems: (env?: NodeJS.ProcessEnv) => Problem[];
  * keys are already stored. Logging loudly leaves the working half working.
  * `npm run doctor` is the fail-loudly version, for use before traffic.
  */
+/** Let a test observe the logging again. Not used in production. */
+export declare const resetConfigReporting: () => void;
 export declare const reportConfigProblems: (env?: NodeJS.ProcessEnv) => Problem[];

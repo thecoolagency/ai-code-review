@@ -1,4 +1,8 @@
-import { configProblems } from '../src/config-check';
+import {
+  configProblems,
+  reportConfigProblems,
+  resetConfigReporting,
+} from '../src/config-check';
 
 /**
  * The four variables the settings feature needs live in three different
@@ -208,5 +212,80 @@ describe('configuration coherence', () => {
 
       expect(problems.every((p) => p.level === 'warning')).toBe(true);
     });
+  });
+});
+
+/**
+ * The doc comment used to say this logged "once, at load" while nothing
+ * enforced it: robot() is called once in a running deployment, but not in
+ * tests or anywhere the app is built more than once. Raised on PR #6 — a doc
+ * promising behaviour the code does not guarantee is how a reader gets
+ * misled, so the behaviour is now real and tested.
+ */
+describe('reporting problems', () => {
+  const broken = { DATABASE_URL: 'postgres://x/y' } as NodeJS.ProcessEnv;
+  let error: jest.SpyInstance;
+  let warn: jest.SpyInstance;
+
+  beforeEach(() => {
+    resetConfigReporting();
+    error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    error.mockRestore();
+    warn.mockRestore();
+  });
+
+  test('logs errors and warnings on the first call', () => {
+    reportConfigProblems(broken);
+
+    expect(error).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  test('logs nothing on a second call', () => {
+    reportConfigProblems(broken);
+    error.mockClear();
+    warn.mockClear();
+
+    reportConfigProblems(broken);
+
+    expect(error).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  // Suppressing the logging must not suppress the answer: a caller that wants
+  // to act on the problems still gets them.
+  test('returns the problems on every call regardless', () => {
+    const first = reportConfigProblems(broken);
+    const second = reportConfigProblems(broken);
+
+    expect(second).toEqual(first);
+    expect(second).toHaveLength(3);
+  });
+
+  test('a problem-free configuration logs nothing at all', () => {
+    reportConfigProblems(env());
+
+    expect(error).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  // Never put a value in a message: DATABASE_URL embeds credentials, and the
+  // key and client secret are secrets outright.
+  test('no message contains a configured value', () => {
+    const secrets = env({
+      DATABASE_URL: 'postgres://user:hunter2@host/db',
+      GITHUB_CLIENT_SECRET: 'super-secret-value',
+      ENCRYPTION_KEY: 'not-valid-base64!!',
+    });
+
+    for (const problem of configProblems(secrets)) {
+      expect(problem.message).not.toContain('hunter2');
+      expect(problem.message).not.toContain('super-secret-value');
+      expect(problem.message).not.toContain('not-valid-base64');
+    }
   });
 });
