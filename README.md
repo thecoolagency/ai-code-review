@@ -19,14 +19,33 @@ your key. You can also set a maximum diff size and a list of paths to skip
 there.
 
 The key is encrypted at rest in the App's database, is never displayed again
-by the App, and is deleted when the App is uninstalled — see
+by the App, and is deleted from the live database when GitHub's uninstall
+webhook is processed successfully — see
 [what that guarantees](#what-uninstalling-guarantees), which is less than it
 sounds if the database is unreachable at that moment. Organization
 installations are configurable by organization owners only.
 
-If you use the **GitHub Action** rather than the App, set `OPENAI_API_KEY` as
-an Actions secret and pass it through `env` in the workflow instead; the
-Action has no settings page.
+If you use the **GitHub Action** rather than the App, there is no settings
+page: set `OPENAI_API_KEY` as an Actions secret and pass it through `env`.
+`GITHUB_TOKEN` is required too — the Action reads the event and posts its
+comments with it — and the job needs permission to write pull requests:
+
+```yaml
+name: review
+on: pull_request
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: thecoolagency/ai-code-review@main
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+```
 
 ### Start using
 
@@ -41,20 +60,20 @@ All optional. For the App these are deployment-wide defaults; an
 installation's own settings take precedence over `MAX_PATCH_LENGTH` and
 `IGNORE`.
 
-| Variable              | Description                                                                                                                    | Default                         |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------- |
-| `OPENAI_API_ENDPOINT` | OpenAI-compatible API base URL. Any provider implementing `/chat/completions` works.                                           | `https://api.openai.com/v1`     |
-| `MODEL`               | Model used for reviews. Any model the endpoint serves; set it to whatever is current for you, e.g. `gpt-5.6-luna` to cut cost. | `gpt-5.6-terra`                 |
-| `PROMPT`              | Custom review prompt prepended to each patch.                                                                                  | A brief code-review instruction |
-| `LANGUAGE`            | Natural language the review should be written in (e.g. `Chinese`, `French`).                                                   | Model default (English)         |
-| `temperature`         | Sampling temperature passed to the model (`0` is allowed).                                                                     | `1`                             |
-| `top_p`               | Nucleus sampling parameter (`0` is allowed).                                                                                   | `1`                             |
-| `max_tokens`          | Maximum tokens in the model response.                                                                                          | Model default                   |
-| `MAX_PATCH_LENGTH`    | Skip files whose patch exceeds this many characters. `unlimited`, `none`, `off` or `infinity` removes the cap entirely.        | `100000`                        |
-| `IGNORE`              | Newline-separated list of file paths to skip. One whole path per line — see below.                                             | —                               |
-| `TARGET_LABEL`        | If set, only review pull requests carrying this label.                                                                         | —                               |
-| `OPENAI_TIMEOUT_MS`   | Per-request timeout. Files are reviewed sequentially, so a hung request stalls the whole run.                                  | `120000`                        |
-| `OPENAI_MAX_RETRIES`  | Retries for failed API requests.                                                                                               | `2`                             |
+| Variable              | Description                                                                                                                                           | Default                         |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| `OPENAI_API_ENDPOINT` | OpenAI-compatible API base URL. Any provider implementing `/chat/completions` works. **Receives every installation's decrypted API key — see below.** | `https://api.openai.com/v1`     |
+| `MODEL`               | Model used for reviews. Any model the endpoint serves; set it to whatever is current for you, e.g. `gpt-5.6-luna` to cut cost.                        | `gpt-5.6-terra`                 |
+| `PROMPT`              | Custom review prompt prepended to each patch.                                                                                                         | A brief code-review instruction |
+| `LANGUAGE`            | Natural language the review should be written in (e.g. `Chinese`, `French`).                                                                          | Model default (English)         |
+| `temperature`         | Sampling temperature passed to the model (`0` is allowed).                                                                                            | `1`                             |
+| `top_p`               | Nucleus sampling parameter (`0` is allowed).                                                                                                          | `1`                             |
+| `max_tokens`          | Maximum tokens in the model response.                                                                                                                 | Model default                   |
+| `MAX_PATCH_LENGTH`    | Skip files whose patch exceeds this many characters. `unlimited`, `none`, `off` or `infinity` removes the cap entirely.                               | `100000`                        |
+| `IGNORE`              | Newline-separated list of file paths to skip. One whole path per line — see below.                                                                    | —                               |
+| `TARGET_LABEL`        | If set, only review pull requests carrying this label.                                                                                                | —                               |
+| `OPENAI_TIMEOUT_MS`   | Per-request timeout. Files are reviewed sequentially, so a hung request stalls the whole run.                                                         | `120000`                        |
+| `OPENAI_MAX_RETRIES`  | Retries for failed API requests.                                                                                                                      | `2`                             |
 
 #### What `IGNORE` matches
 
@@ -94,6 +113,18 @@ new path, since that is the one GitHub reports.
 > shared key is refused unless `ALLOW_SHARED_KEY=true`, so the safe
 > configuration is simply to leave it unset. Single-tenant deployments and the
 > GitHub Action have no `DATABASE_URL` and use it normally.
+
+### What an installation owner can change
+
+The settings page exposes exactly three things, because those are the three
+columns the table has: the API key, `max_patch_length` and `ignore_paths`. Each
+overrides the deployment's default for that installation.
+
+Everything else is deployment-controlled and cannot be changed by an
+installation owner: the model, the prompt, the review language, the API
+endpoint, the request timeout and retry count, and the target label. An
+installation owner supplies the key and decides which files are worth
+reviewing; the operator decides what reviewing means.
 
 Which key an installation is served, in order:
 
