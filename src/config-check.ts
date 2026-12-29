@@ -29,8 +29,14 @@ export type Problem = {
   message: string;
 };
 
-const isSet = (value: string | undefined): value is string =>
-  value !== undefined && value.trim() !== '';
+// `typeof` rather than a bare undefined check. The signature says string,
+// which TypeScript enforces for its own callers, but configProblems takes an
+// environment object from outside and the type vanishes at runtime: a null
+// made this throw on .trim(). A preflight whose whole job is to explain a
+// broken configuration is the worst place to crash on one. Raised on PR #6;
+// not reachable from process.env, whose values are always strings.
+const isSet = (value: unknown): value is string =>
+  typeof value === 'string' && value.trim() !== '';
 
 export const configProblems = (
   env: NodeJS.ProcessEnv = process.env,

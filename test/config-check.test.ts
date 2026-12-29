@@ -297,4 +297,27 @@ describe('reporting problems', () => {
       expect(problem.message).not.toContain('not-valid-base64');
     }
   });
+
+  /**
+   * The preflight must not crash on the configuration it exists to explain.
+   *
+   * isSet checked only for undefined and then called .trim(), so a null or a
+   * non-string in a supplied environment threw a TypeError out of the one
+   * function whose job is to report what is wrong. Not reachable from
+   * process.env, whose values are always strings, but configProblems takes an
+   * environment from its caller. Raised on PR #6.
+   */
+  test('a non-string value is absent, not a crash', () => {
+    const env = {
+      DATABASE_URL: null,
+      ENCRYPTION_KEY: 42,
+      GITHUB_CLIENT_ID: {},
+      GITHUB_CLIENT_SECRET: [],
+    } as unknown as NodeJS.ProcessEnv;
+
+    expect(() => configProblems(env)).not.toThrow();
+
+    // Treated as unset: no store, so the Action path's warnings only.
+    expect(configProblems(env).every((p) => p.level === 'warning')).toBe(true);
+  });
 });
