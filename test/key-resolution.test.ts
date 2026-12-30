@@ -403,12 +403,14 @@ describe('per-installation review options', () => {
       commits: [{ sha: 'head-sha' }],
       files: [
         {
-          // A source path, not the lockfile this used to use. Lockfiles are
-          // now covered by DEFAULT_IGNORE_LIST, so one never reaches the
-          // size check at all and these cases could not distinguish a cap
-          // that was removed from a file that was skipped earlier. The cap
-          // is what is under test here.
-          filename: 'src/generated-schema.ts',
+          // A plainly ordinary source path, not the lockfile this used to
+          // use. Lockfiles are now covered by DEFAULT_IGNORE_LIST, so one
+          // never reaches the size check at all and these cases could not
+          // distinguish a cap that was removed from a file that was skipped
+          // earlier. Named so that no present or future entry in that list
+          // could plausibly match it: the cap is what is under test here,
+          // and nothing about the path should suggest otherwise.
+          filename: 'src/large-file.ts',
           status: 'modified',
           patch: '+'.repeat(150_000),
         },
