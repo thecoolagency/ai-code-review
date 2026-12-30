@@ -43,3 +43,54 @@ export const DEFAULT_IGNORE_LIST: readonly string[] = [
  * hosted installation out of this list.
  */
 export const DEFAULT_IGNORE_TEXT = DEFAULT_IGNORE_LIST.join('\n');
+
+/**
+ * One path per line, trimmed, blanks dropped.
+ *
+ * Shared by the environment and the settings store so the two cannot drift.
+ * Splitting on /\r?\n/ and trimming matters for the environment in
+ * particular: a list pasted with Windows line endings used to yield entries
+ * ending in \r, which match no repository path, so the whole list silently
+ * did nothing while appearing to be set.
+ */
+export const parseIgnoreList = (raw: string): string[] =>
+  raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+
+const envIgnoreList = (): string[] =>
+  parseIgnoreList(process.env.IGNORE || process.env.ignore || '');
+
+
+/**
+ * The list in force for an installation, given whatever it has stored.
+ *
+ * Kept as one function because the precedence is the whole point and was
+ * previously spread across the call site: a stored list wins, then IGNORE,
+ * then the built-in default. Only the last step is new.
+ */
+export const resolveIgnoreList = (stored: string | null | undefined): string[] => {
+  if (stored != null) {
+    return parseIgnoreList(stored);
+  }
+
+  const fromEnv = envIgnoreList();
+
+  return fromEnv.length > 0 ? fromEnv : [...DEFAULT_IGNORE_LIST];
+};
+
+/**
+ * The list an installation inherits when it has stored nothing, as the
+ * settings form shows it.
+ *
+ * It has to be whatever resolveIgnoreList would actually use, not the
+ * built-in default: a deployment that sets IGNORE has that list in force,
+ * and a form showing the built-in one instead both misreports what is
+ * happening and, on save, replaces the operator's list with a different one
+ * that nobody chose. Found by the review on PR #9 after the pre-fill landed,
+ * and measured - with IGNORE set to "secrets/" the box showed the built-in
+ * list.
+ */
+export const inheritedIgnoreText = (): string =>
+  resolveIgnoreList(null).join('\n');

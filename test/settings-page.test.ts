@@ -57,6 +57,31 @@ describe('the ignore field pre-fills with the default', () => {
     expect(box.trim()).toBe('');
   });
 
+  /**
+   * A deployment that sets IGNORE has that list in force, so showing the
+   * built-in one both misreports what is happening and, on save, replaces
+   * the operator's list with a different one nobody chose. Measured before
+   * the fix: with IGNORE set to "secrets/", the box showed the built-in
+   * list.
+   */
+  test('an inherited IGNORE is shown, not the built-in default', () => {
+    const saved = process.env.IGNORE;
+    process.env.IGNORE = 'secrets/\ninternal/';
+
+    try {
+      const box = ignoreBox(settingsPage('acme', view()));
+
+      expect(box.trim()).toBe('secrets/\ninternal/');
+      expect(box).not.toContain('node_modules/');
+    } finally {
+      if (saved === undefined) {
+        delete process.env.IGNORE;
+      } else {
+        process.env.IGNORE = saved;
+      }
+    }
+  });
+
   test('a stored list is shown as stored, not merged with the default', () => {
     const box = ignoreBox(settingsPage('acme', view({ ignore: 'secrets/' })));
 

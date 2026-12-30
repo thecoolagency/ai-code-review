@@ -289,8 +289,10 @@ describe('code review bot', () => {
   });
 
   /**
-   * An empty IGNORE cannot be told apart from an unset one, so it falls back
-   * to the default rather than meaning "skip nothing". Only a saved empty
+   * A blank IGNORE is treated as unset and falls back to the default rather
+   * than meaning "skip nothing". That is this code's choice, not a platform
+   * limit - `''` and undefined are distinguishable, and `||` conflates
+   * them. Only a saved empty
    * list carries that meaning, which needs the store and so is asserted in
    * key-resolution.test.ts rather than here. Both halves are tested because
    * the asymmetry should be deliberate, not an accident of `||`.
@@ -309,6 +311,31 @@ describe('code review bot', () => {
     await probot.receive({ name: 'pull_request', payload } as any);
 
     expect(mockCodeReview).not.toHaveBeenCalled();
+  });
+
+  /**
+   * Every other case here sends a single file, so an implementation that
+   * bailed out of the whole pull request on meeting one ignored file would
+   * pass them all. This sends both kinds at once and checks that the
+   * reviewed one still gets through.
+   */
+  test('an ignored file does not suppress its unignored neighbour', async () => {
+    mockAccessToken();
+    mockCompare({
+      commits: [{ sha: 'head-sha' }],
+      files: [
+        { filename: 'dist/index.js', status: 'modified', patch: PATCH },
+        { filename: 'src/app.ts', status: 'modified', patch: PATCH },
+      ],
+    });
+    nock('https://api.github.com')
+      .post(/\/repos\/hiimbex\/testing-things\/pulls\/1\/comments/)
+      .reply(200, {});
+
+    await probot.receive({ name: 'pull_request', payload } as any);
+
+    // Exactly once: the neighbour, and not the ignored file as well.
+    expect(mockCodeReview).toHaveBeenCalledTimes(1);
   });
 
   /**

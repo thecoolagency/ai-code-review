@@ -1,5 +1,5 @@
 import { escapeHtml } from './http.js';
-import { DEFAULT_IGNORE_TEXT } from './ignore-defaults.js';
+import { inheritedIgnoreText } from './ignore-defaults.js';
 import type { Installation } from './github-auth.js';
 
 /**
@@ -157,7 +157,7 @@ const installationSection = (view: InstallationView): string => {
                         // installation out of the default without anyone
                         // choosing that. A stored empty string still renders
                         // empty, because that customer did choose it.
-                        view.ignore ?? DEFAULT_IGNORE_TEXT,
+                        view.ignore ?? inheritedIgnoreText(),
                       )}</textarea>
           </div>
         </div>

@@ -1,5 +1,5 @@
 import { Context, Probot } from 'probot';
-import { DEFAULT_IGNORE_LIST } from './ignore-defaults.js';
+import { resolveIgnoreList } from './ignore-defaults.js';
 
 import { Chat } from './chat.js';
 import { reportConfigProblems } from './config-check.js';
@@ -103,44 +103,6 @@ const patchLimit = (
   }
 
   return parsed;
-};
-
-/**
- * One path per line, trimmed, blanks dropped.
- *
- * Shared by the environment and the settings store so the two cannot drift.
- * Splitting on /\r?\n/ and trimming matters for the environment in
- * particular: a list pasted with Windows line endings used to yield entries
- * ending in \r, which match no repository path, so the whole list silently
- * did nothing while appearing to be set.
- */
-const parseIgnoreList = (raw: string): string[] =>
-  raw
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line !== '');
-
-const envIgnoreList = (): string[] =>
-  parseIgnoreList(process.env.IGNORE || process.env.ignore || '');
-
-
-/**
- * The list in force for an installation, given whatever it has stored.
- *
- * Kept as one function because the precedence is the whole point and was
- * previously spread across the call site: a stored list wins, then IGNORE,
- * then the built-in default. Only the last step is new.
- */
-export { DEFAULT_IGNORE_LIST };
-
-const resolveIgnoreList = (stored: string | null | undefined): string[] => {
-  if (stored != null) {
-    return parseIgnoreList(stored);
-  }
-
-  const fromEnv = envIgnoreList();
-
-  return fromEnv.length > 0 ? fromEnv : [...DEFAULT_IGNORE_LIST];
 };
 
 /**
