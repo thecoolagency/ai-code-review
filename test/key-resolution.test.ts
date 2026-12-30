@@ -393,7 +393,9 @@ describe('per-installation review options', () => {
    * inputs — saying nothing, and saying something wrong — produced the most
    * expensive possible behaviour on the customer's own API key. A huge patch
    * is a lockfile or a minified bundle, where the review is worthless and the
-   * bill is largest.
+   * bill is largest. Those two are now skipped earlier and more cheaply by
+   * DEFAULT_IGNORE_LIST; this cap is what still catches generated files that
+   * no list anticipated.
    */
   describe('the default cap is finite', () => {
     // Comfortably past DEFAULT_MAX_PATCH_LENGTH (100_000).
@@ -401,7 +403,12 @@ describe('per-installation review options', () => {
       commits: [{ sha: 'head-sha' }],
       files: [
         {
-          filename: 'package-lock.json',
+          // A source path, not the lockfile this used to use. Lockfiles are
+          // now covered by DEFAULT_IGNORE_LIST, so one never reaches the
+          // size check at all and these cases could not distinguish a cap
+          // that was removed from a file that was skipped earlier. The cap
+          // is what is under test here.
+          filename: 'src/generated-schema.ts',
           status: 'modified',
           patch: '+'.repeat(150_000),
         },

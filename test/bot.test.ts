@@ -192,6 +192,84 @@ describe('code review bot', () => {
     expect(mockCodeReview).not.toHaveBeenCalled();
   });
 
+  /**
+   * Generated output is the worst thing a review can be spent on: large
+   * enough to crowd out real changes, not written by hand, and replaced
+   * wholesale by the next build. This repository watched the bot review its
+   * own 7.8 MB committed bundle and post findings about it.
+   */
+  test('a dist/ file is skipped when nothing is configured', async () => {
+    mockAccessToken();
+    mockCompare({
+      commits: [{ sha: 'head-sha' }],
+      files: [
+        { filename: 'dist/index.js', status: 'modified', patch: PATCH },
+      ],
+    });
+
+    // No comment endpoint mocked: any attempt to post would throw via nock.
+    await probot.receive({ name: 'pull_request', payload } as any);
+
+    expect(mockCodeReview).not.toHaveBeenCalled();
+  });
+
+  test('a lockfile is skipped when nothing is configured', async () => {
+    mockAccessToken();
+    mockCompare({
+      commits: [{ sha: 'head-sha' }],
+      files: [
+        { filename: 'package-lock.json', status: 'modified', patch: PATCH },
+      ],
+    });
+
+    await probot.receive({ name: 'pull_request', payload } as any);
+
+    expect(mockCodeReview).not.toHaveBeenCalled();
+  });
+
+  // The default must not reach past its own entries: a path that merely
+  // starts with the same letters is a different file.
+  test('the default does not skip a source file with a similar name', async () => {
+    mockAccessToken();
+    mockCompare({
+      commits: [{ sha: 'head-sha' }],
+      files: [
+        { filename: 'distribution/notes.ts', status: 'modified', patch: PATCH },
+      ],
+    });
+    nock('https://api.github.com')
+      .post(/\/repos\/hiimbex\/testing-things\/pulls\/1\/comments/)
+      .reply(200, {});
+
+    await probot.receive({ name: 'pull_request', payload } as any);
+
+    expect(mockCodeReview).toHaveBeenCalled();
+  });
+
+  /**
+   * An explicit list replaces the default rather than adding to it, so an
+   * installation that wants its generated output reviewed can say so. If the
+   * two were unioned instead, there would be no way back.
+   */
+  test('an explicit IGNORE replaces the default instead of adding to it', async () => {
+    process.env.IGNORE = 'docs/';
+
+    mockAccessToken();
+    mockCompare({
+      commits: [{ sha: 'head-sha' }],
+      files: [
+        { filename: 'dist/index.js', status: 'modified', patch: PATCH },
+      ],
+    });
+    nock('https://api.github.com')
+      .post(/\/repos\/hiimbex\/testing-things\/pulls\/1\/comments/)
+      .reply(200, {});
+
+    await probot.receive({ name: 'pull_request', payload } as any);
+
+    expect(mockCodeReview).toHaveBeenCalled();
+  });
+
   test('skips removed files', async () => {
     mockAccessToken();
     mockCompare({

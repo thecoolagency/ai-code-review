@@ -185760,6 +185760,7 @@ __nccwpck_require__.r(__webpack_exports__);
 
 // EXPORTS
 __nccwpck_require__.d(__webpack_exports__, {
+  "DEFAULT_IGNORE_LIST": () => (/* binding */ DEFAULT_IGNORE_LIST),
   "robot": () => (/* binding */ robot)
 });
 
@@ -199502,6 +199503,51 @@ const parseIgnoreList = (raw) => raw
     .filter((line) => line !== '');
 const envIgnoreList = () => parseIgnoreList(process.env.IGNORE || process.env.ignore || '');
 /**
+ * What to skip when an installation has configured nothing at all.
+ *
+ * Generated output is the worst thing this bot can spend a review on. It is
+ * large, so it consumes the patch budget that real changes need; it is not
+ * written by hand, so a finding in it is not actionable; and it changes
+ * wholesale with every build, so it dominates the diff. This repository
+ * watched the bot review its own 7.8 MB committed bundle and post findings
+ * about it, having mistaken a generated file for source.
+ *
+ * These are directories and lockfiles whose contents are produced by a tool
+ * in essentially every ecosystem, so skipping them costs a new installation
+ * nothing and saves it the tokens. Anything specific to one project, such as
+ * this repository's own `action/`, belongs in that project's settings rather
+ * than here.
+ *
+ * Deliberately NOT applied when a list is configured. An explicit list
+ * replaces this one, and a stored empty string still means "ignore nothing",
+ * so an installation can always opt out of every entry here.
+ */
+const DEFAULT_IGNORE_LIST = [
+    'node_modules/',
+    'dist/',
+    'build/',
+    'vendor/',
+    'coverage/',
+    '.next/',
+    'package-lock.json',
+    'yarn.lock',
+    'pnpm-lock.yaml',
+];
+/**
+ * The list in force for an installation, given whatever it has stored.
+ *
+ * Kept as one function because the precedence is the whole point and was
+ * previously spread across the call site: a stored list wins, then IGNORE,
+ * then the built-in default. Only the last step is new.
+ */
+const resolveIgnoreList = (stored) => {
+    if (stored != null) {
+        return parseIgnoreList(stored);
+    }
+    const fromEnv = envIgnoreList();
+    return fromEnv.length > 0 ? fromEnv : [...DEFAULT_IGNORE_LIST];
+};
+/**
  * Whether a changed file is covered by the ignore list.
  *
  * An entry matches a path exactly, except one ending in `/`, which matches
@@ -199596,9 +199642,11 @@ const robot = (app) => {
             // Compare against null, not truthiness: a stored empty string means the
             // customer cleared the list and wants nothing ignored, which is not the
             // same as never having set one and inheriting the deployment's default.
-            ignoreList: (stored === null || stored === void 0 ? void 0 : stored.ignore) != null
-                ? parseIgnoreList(stored.ignore)
-                : envIgnoreList(),
+            //
+            // The default applies only when nothing is configured anywhere: no
+            // stored list and no IGNORE. Either one replaces it entirely, so an
+            // installation that wants a generated directory reviewed can have it.
+            ignoreList: resolveIgnoreList(stored === null || stored === void 0 ? void 0 : stored.ignore),
         };
     });
     /**
