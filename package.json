@@ -20,7 +20,9 @@
     "doctor": "tsc && node scripts/doctor.mjs",
     "build": "rm -rf dist && rollup -c rollup.config.cjs && ncc build src/github-action.cjs -o action",
     "generate-key": "node -e \"console.log(require('node:crypto').randomBytes(32).toString('base64'))\"",
-    "build:lambda": "ncc build src/aws-lambda.cjs -o lambda"
+    "build:lambda": "ncc build src/aws-lambda.cjs -o lambda",
+    "hooks": "git config core.hooksPath .githooks || true",
+    "prepare": "npm run hooks"
   },
   "dependencies": {
     "@probot/adapter-aws-lambda-serverless": "^3.0.2",

@@ -13,6 +13,23 @@ export declare const serializeCookie: (cookie: Cookie) => string;
 export declare const setCookie: (res: ServerResponse, cookie: Cookie) => void;
 export declare const clearCookie: (res: ServerResponse, name: string) => void;
 /**
+ * An absolute http or https origin, or null when the value is not one.
+ *
+ * APP_BASE_URL used to be taken at face value with only a trailing slash
+ * stripped, which let a plausible-looking value break sign-in in two ways at
+ * once and explain neither. "example.com" has no scheme, so the redirect_uri
+ * built from it is not a URL and GitHub answers "The redirect_uri is not
+ * associated with this application"; meanwhile api/settings/key.ts compares
+ * the browser's Origin against it, and an Origin always carries a scheme, so
+ * every save is rejected as cross-site. Both of those were hit for real
+ * during the first deployment, from a different cause, and cost an evening
+ * to track down — the preflight is the right place to catch the configured
+ * form of them.
+ *
+ * The reading itself lives in src/origin.ts, shared with the preflight in
+ * src/config-check.ts so the two cannot disagree about which values work.
+ */
+/**
  * The origin this deployment was configured to serve from, or null when
  * nothing configures one.
  *

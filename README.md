@@ -81,30 +81,46 @@ installation's own settings take precedence over `MAX_PATCH_LENGTH` and
 | `top_p`               | Nucleus sampling parameter (`0` is allowed).                                                                                                          | `1`                             |
 | `max_tokens`          | Maximum tokens in the model response.                                                                                                                 | Model default                   |
 | `MAX_PATCH_LENGTH`    | Skip files whose patch exceeds this many characters. `unlimited`, `none`, `off` or `infinity` removes the cap entirely.                               | `100000`                        |
-| `IGNORE`              | Newline-separated list of file paths to skip. One whole path per line — see below. Setting it **replaces** the built-in default.                      | A built-in list — see below     |
+| `IGNORE`              | Newline-separated list of paths to skip, matched at any depth — see below. Setting it **replaces** the built-in default; `none` skips nothing.        | A built-in list — see below     |
 | `TARGET_LABEL`        | If set, only review pull requests carrying this label.                                                                                                | —                               |
 | `OPENAI_TIMEOUT_MS`   | Per-request timeout. Files are reviewed sequentially, so a hung request stalls the whole run.                                                         | `120000`                        |
 | `OPENAI_MAX_RETRIES`  | Retries for failed API requests.                                                                                                                      | `2`                             |
 
 #### What `IGNORE` matches
 
-Each line is compared for exact equality against the file's path as GitHub
-reports it in the pull request: repository-relative, forward-slash separated,
-and case-sensitive. Blank lines are dropped and each line is trimmed, so a list
+Each line is compared against the file's path as GitHub reports it in the
+pull request: repository-relative, forward-slash separated, and
+case-sensitive. Blank lines are dropped and each line is trimmed, so a list
 pasted with Windows line endings works.
 
-It is not a glob. A line matches a path exactly, with one exception: a line
-ending in `/` matches everything beneath that directory. So to skip a
-generated directory, name the directory:
+It is not a glob. A line names a literal file or, with a trailing `/`, a
+directory — and it matches **at any depth**:
 
 ```
 action/
 package-lock.json
 ```
 
-`action/` skips `action/index.cjs` and `action/src/bot.d.ts` alike;
-`package-lock.json` skips exactly that file. A renamed file is matched on its
-new path, since that is the one GitHub reports.
+`action/` skips `action/index.cjs`, `action/src/bot.d.ts` and also
+`packages/web/action/index.cjs`; `package-lock.json` skips the one at the root
+and `frontend/package-lock.json`.
+
+Matching is on path segments, not substrings, so `dist/` does not catch
+`distribution/notes.ts` or `mydist/app.js`, and `package-lock.json` does not
+catch `my-package-lock.json`.
+
+To name the top-level directory only, prefix the entry with `/`:
+
+```
+/dist/
+```
+
+That skips `dist/app.js` and leaves `packages/web/dist/app.js` to be reviewed.
+No path in a repository begins with `/`, so this form cannot collide with a
+real one.
+
+A renamed file is matched on its new path, since that is the one GitHub
+reports.
 
 #### The built-in default
 
@@ -131,15 +147,11 @@ finding in them is not actionable, and most are replaced wholesale by the next
 build. This repository watched the App review its own 7.8 MB committed bundle
 and post findings about it.
 
-**These are matched from the repository root, like every other entry.** In a
-monorepo, `dist/` skips `dist/app.js` but *not* `packages/web/dist/app.js`,
-and `package-lock.json` does not cover `frontend/package-lock.json`. Add the
-nested paths to that project's own settings:
-
-```
-packages/web/dist/
-frontend/package-lock.json
-```
+These match at any depth, like every other entry, so a monorepo is covered
+without naming each workspace: `dist/` skips `packages/web/dist/app.js` as
+well as `dist/app.js`. Earlier versions anchored entries to the repository
+root, which meant the default skipped nothing at all in exactly the
+repositories where committed build output is most expensive.
 
 #### Precedence
 
@@ -154,11 +166,18 @@ rather than only here. Saving then records it explicitly, and emptying the
 box means "skip nothing" — unambiguously, since the box is never empty
 merely because nothing was configured.
 
-One asymmetry worth knowing: an empty or whitespace-only `IGNORE` cannot be
-told apart from an unset one, so it falls back to this default. Only a saved
-empty list in the settings page means "skip nothing". Paths specific to one
-project, such as this repository's own `action/`, belong in that project's
-settings rather than in the default.
+To review everything from a deployment-wide variable, set `IGNORE` to `none`
+(or `off`, `nothing`, `everything`) — the same vocabulary `MAX_PATCH_LENGTH`
+uses for its own opt-out. A spelled-out value is needed because an empty or
+whitespace-only `IGNORE` cannot be told apart from an unset one, and a
+variable that failed to interpolate should not silently disable the default.
+In the settings page, saving an empty list says the same thing.
+
+Note that `none/` — with a trailing slash — is a directory called `none`, not
+the sentinel.
+
+Paths specific to one project, such as this repository's own `action/`, belong
+in that project's settings rather than in the default.
 
 ### Hosting the App
 

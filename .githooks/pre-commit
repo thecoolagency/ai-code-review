@@ -1,0 +1,49 @@
+#!/bin/sh
+#
+# Rebuild the committed Action bundle when the code it is built from changes.
+#
+# action/index.cjs is build output that is committed, because the GitHub
+# Action runs it directly rather than building on the runner. CI already fails
+# when the committed bundle disagrees with a fresh build, but that check runs
+# after the push: on PR #8 the bundle job went red for a change to src/http.ts
+# that had been committed, pushed and opened as a pull request before anyone
+# knew the bundle was stale. Rebuilding here is the same check, moved to the
+# point where fixing it costs nothing.
+#
+# Installed by `npm run hooks`, which npm also runs on install via prepare.
+# Skip once with SKIP_BUNDLE_REBUILD=1 git commit, which is the escape hatch
+# for committing a work-in-progress that does not build yet.
+
+set -e
+
+if [ -n "$SKIP_BUNDLE_REBUILD" ]; then
+  exit 0
+fi
+
+# Only when the staged change could alter the bundle. src/ is what ncc
+# compiles; the two configs and the dependency set decide how.
+if git diff --cached --name-only --diff-filter=ACMR \
+  | grep -qE '^(src/|rollup\.config\.cjs|package(-lock)?\.json|tsconfig\.json)'; then
+  :
+else
+  exit 0
+fi
+
+echo "pre-commit: src/ changed, rebuilding action/ so the bundle cannot go stale"
+
+if ! npm run build >/dev/null 2>&1; then
+  echo "pre-commit: npm run build failed, so the bundle was not rebuilt." >&2
+  echo "            Fix the build, or commit with SKIP_BUNDLE_REBUILD=1." >&2
+  exit 1
+fi
+
+# --untracked-files=all for the same reason the CI job uses it: a build that
+# started emitting a new file under action/ would otherwise leave it untracked
+# and slip through. Nothing under action/ is gitignored.
+if [ -n "$(git status --porcelain --untracked-files=all -- action/)" ]; then
+  git add --all -- action/
+  echo "pre-commit: action/ was stale and has been rebuilt and staged:"
+  git status --short -- action/
+fi
+
+exit 0

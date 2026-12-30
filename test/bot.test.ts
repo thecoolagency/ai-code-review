@@ -247,13 +247,48 @@ describe('code review bot', () => {
   });
 
   /**
-   * Pins the limit, so nobody reads the default as broader than it is. Entries
-   * match from the repository root, so a monorepo's `packages/web/dist/` is
-   * NOT covered and has to be named in that project's own settings. Asserted
-   * rather than merely documented because it is the first thing someone will
-   * assume works, and the README now says plainly that it does not.
+   * These two tests asserted the opposite until the entries became
+   * segment-matched: the default was anchored to the repository root, so a
+   * monorepo's packages/web/dist/ was reviewed in full while the list
+   * appeared to be configured. That was the limit worth removing rather than
+   * documenting, since a monorepo is where committed build output does the
+   * most damage to a review budget.
    */
-  test('the default is root-anchored and misses a nested dist/', async () => {
+  test('the default covers a nested dist/, not only the root one', async () => {
+    mockAccessToken();
+    mockCompare({
+      commits: [{ sha: 'head-sha' }],
+      files: [
+        { filename: 'packages/web/dist/app.js', status: 'modified', patch: PATCH },
+      ],
+    });
+
+    await probot.receive({ name: 'pull_request', payload } as any);
+
+    expect(mockCodeReview).not.toHaveBeenCalled();
+  });
+
+  test('the default covers a nested lockfile', async () => {
+    mockAccessToken();
+    mockCompare({
+      commits: [{ sha: 'head-sha' }],
+      files: [
+        { filename: 'frontend/package-lock.json', status: 'modified', patch: PATCH },
+      ],
+    });
+
+    await probot.receive({ name: 'pull_request', payload } as any);
+
+    expect(mockCodeReview).not.toHaveBeenCalled();
+  });
+
+  /**
+   * The escape hatch for someone who means the top-level directory only. No
+   * path in a repository starts with `/`, so no list that already worked can
+   * have used this form.
+   */
+  test('a leading slash anchors an entry to the repository root', async () => {
+    process.env.IGNORE = '/dist/';
     mockAccessToken();
     mockCompare({
       commits: [{ sha: 'head-sha' }],
@@ -270,14 +305,21 @@ describe('code review bot', () => {
     expect(mockCodeReview).toHaveBeenCalled();
   });
 
-  // Same limit for an exact entry: only the lockfile at the root is covered.
-  test('the default does not cover a nested lockfile', async () => {
+  /**
+   * Matching is on segment boundaries, not a bare substring. A directory
+   * whose name merely starts with an entry, or a file whose name merely ends
+   * with one, must still be reviewed - the mistake a naive `includes` would
+   * make, and the reason the old root-anchored form was safe.
+   */
+  test.each([
+    'distribution/notes.ts',
+    'mydist/app.js',
+    'my-package-lock.json',
+  ])('%s is reviewed, not caught by a near-miss entry', async (filename) => {
     mockAccessToken();
     mockCompare({
       commits: [{ sha: 'head-sha' }],
-      files: [
-        { filename: 'frontend/package-lock.json', status: 'modified', patch: PATCH },
-      ],
+      files: [{ filename, status: 'modified', patch: PATCH }],
     });
     nock('https://api.github.com')
       .post(/\/repos\/hiimbex\/testing-things\/pulls\/1\/comments/)
@@ -311,6 +353,67 @@ describe('code review bot', () => {
     await probot.receive({ name: 'pull_request', payload } as any);
 
     expect(mockCodeReview).not.toHaveBeenCalled();
+  });
+
+  /**
+   * The asymmetry a reviewer raised on PR #9: saved settings can say "review
+   * everything" by storing an empty string, but an environment variable
+   * cannot, because blank and unset are indistinguishable through `||`. The
+   * sentinel is how a container or CI deployment says it, spelled the way
+   * MAX_PATCH_LENGTH already spells its own opt-out.
+   */
+  test.each(['none', 'off', 'NONE', '  none  '])(
+    'IGNORE=%s reviews generated output that the default would skip',
+    async (sentinel) => {
+      process.env.IGNORE = sentinel;
+      mockAccessToken();
+      mockCompare({
+        commits: [{ sha: 'head-sha' }],
+        files: [{ filename: 'dist/index.js', status: 'modified', patch: PATCH }],
+      });
+      nock('https://api.github.com')
+        .post(/\/repos\/hiimbex\/testing-things\/pulls\/1\/comments/)
+        .reply(200, {});
+
+      await probot.receive({ name: 'pull_request', payload } as any);
+
+      expect(mockCodeReview).toHaveBeenCalled();
+    },
+  );
+
+  test('a sentinel is a whole value, not a path that happens to be named none', async () => {
+    // "none/" is a directory called none, so it must still be read as a list.
+    process.env.IGNORE = 'none/';
+    mockAccessToken();
+    mockCompare({
+      commits: [{ sha: 'head-sha' }],
+      files: [{ filename: 'none/index.js', status: 'modified', patch: PATCH }],
+    });
+
+    await probot.receive({ name: 'pull_request', payload } as any);
+
+    expect(mockCodeReview).not.toHaveBeenCalled();
+  });
+
+  test('a stray IGNORE is read as a list, which is not the same as opting out', async () => {
+    // The honest limit of the sentinel: it makes "review everything" sayable,
+    // it does not make mistakes detectable. A list is newline-separated, so a
+    // lone comma is one entry that matches nothing, and a list matching
+    // nothing reviews everything - exactly as a typo'd path always did. Only
+    // blank is held back from counting as a decision.
+    process.env.IGNORE = ',';
+    mockAccessToken();
+    mockCompare({
+      commits: [{ sha: 'head-sha' }],
+      files: [{ filename: 'dist/index.js', status: 'modified', patch: PATCH }],
+    });
+    nock('https://api.github.com')
+      .post(/\/repos\/hiimbex\/testing-things\/pulls\/1\/comments/)
+      .reply(200, {});
+
+    await probot.receive({ name: 'pull_request', payload } as any);
+
+    expect(mockCodeReview).toHaveBeenCalled();
   });
 
   /**

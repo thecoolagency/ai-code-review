@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { usableOrigin } from './origin.js';
 
 /** Small helpers shared by the settings routes under api/. */
 
@@ -86,37 +87,9 @@ export const clearCookie = (res: ServerResponse, name: string): void =>
  * to track down — the preflight is the right place to catch the configured
  * form of them.
  *
- * URL.origin does the normalizing: it drops a path, query or fragment, folds
- * the host's case, and removes a default port, so the value compared against
- * a browser's Origin is in the same shape the browser sends.
- *
- * Credentials are rejected rather than normalized away.
- * "https://trusted.example@attacker.example" reads as trusted.example to a
- * human and resolves to attacker.example, and nobody writes that on purpose.
+ * The reading itself lives in src/origin.ts, shared with the preflight in
+ * src/config-check.ts so the two cannot disagree about which values work.
  */
-const parseOrigin = (value: string): string | null => {
-  let url: URL;
-
-  try {
-    url = new URL(value);
-  } catch {
-    return null;
-  }
-
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
-    return null;
-  }
-
-  // http is allowed because the integration suite and local development run
-  // against http://127.0.0.1. Production is https by virtue of the Secure
-  // cookies, which a browser will not send back over http anyway.
-  if (url.username !== '' || url.password !== '') {
-    return null;
-  }
-
-  return url.origin;
-};
-
 /**
  * The origin this deployment was configured to serve from, or null when
  * nothing configures one.
@@ -137,7 +110,7 @@ export const configuredOrigin = (): string | null => {
   const configured = process.env.APP_BASE_URL?.trim();
 
   if (configured) {
-    return parseOrigin(configured);
+    return usableOrigin(configured);
   }
 
   // Vercel exposes two hostnames and only one of them is usable here.

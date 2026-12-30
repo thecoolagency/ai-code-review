@@ -47,7 +47,11 @@ export declare const parseIgnoreList: (raw: string) => string[];
  *
  * Kept as one function because the precedence is the whole point and was
  * previously spread across the call site: a stored list wins, then IGNORE,
- * then the built-in default. Only the last step is new.
+ * then the built-in default.
+ *
+ * Each step can say "skip nothing" and be obeyed: a stored empty string, or
+ * IGNORE set to none/off. What cannot say it is a blank IGNORE, which reads
+ * as unset.
  */
 export declare const resolveIgnoreList: (stored: string | null | undefined) => string[];
 /**
@@ -63,3 +67,5 @@ export declare const resolveIgnoreList: (stored: string | null | undefined) => s
  * list.
  */
 export declare const inheritedIgnoreText: () => string;
+/** Whether a changed file is covered by the ignore list. */
+export declare const isIgnored: (filename: string, ignoreList: string[]) => boolean;

@@ -1,5 +1,5 @@
 import { Context, Probot } from 'probot';
-import { resolveIgnoreList } from './ignore-defaults.js';
+import { isIgnored, resolveIgnoreList } from './ignore-defaults.js';
 
 import { Chat } from './chat.js';
 import { reportConfigProblems } from './config-check.js';
@@ -104,24 +104,6 @@ const patchLimit = (
 
   return parsed;
 };
-
-/**
- * Whether a changed file is covered by the ignore list.
- *
- * An entry matches a path exactly, except one ending in `/`, which matches
- * everything beneath that directory. Exact matching alone cannot express
- * "skip this generated directory": this repository's own `action/` holds
- * twenty-odd build artefacts whose names change with the bundle, so listing
- * each is both unreadable and stale after the next build — and the bot
- * reviewing its own committed bundle is most of the review traffic here.
- *
- * A trailing slash is safe to give this meaning because no file's path ends
- * in one, so no list that already worked changes meaning.
- */
-const isIgnored = (filename: string, ignoreList: string[]): boolean =>
-  ignoreList.some((entry) =>
-    entry.endsWith('/') ? filename.startsWith(entry) : filename === entry,
-  );
 
 /**
  * Whether the deployment-wide OPENAI_API_KEY may be used to serve an

@@ -1,4 +1,5 @@
 import { KEY_LENGTH, decodeMasterKey } from './crypto-core.js';
+import { readOrigin } from './origin.js';
 
 /**
  * Whether the deployment is configured coherently, checked without touching
@@ -41,11 +42,12 @@ const isSet = (value: unknown): value is string =>
 /**
  * What is wrong with a configured origin, or null when nothing is.
  *
- * The split between error and warning tracks what src/http.ts does with the
- * value, so the preflight never promises more or less than the code
- * delivers. parseOrigin returns null for everything reported here as an
- * error, which makes sign-in fail closed; it normalizes the warning case
- * away and carries on.
+ * The reading is readOrigin in src/origin.ts, the same call src/http.ts
+ * makes, so the preflight cannot promise more or less than the code
+ * delivers. Everything reported here as an error is a value usableOrigin
+ * returns null for, which makes sign-in fail closed; the warning case is
+ * normalized away and carries on. The switch is exhaustive, so a new
+ * verdict will not compile until it is given a message here.
  *
  * Worth checking at all because a wrong APP_BASE_URL does not fail where it
  * is set. It surfaces later as two unrelated-looking errors — GitHub
@@ -55,54 +57,51 @@ const isSet = (value: unknown): value is string =>
 const originFault = (
   value: string,
 ): { level: 'error' | 'warning'; because: string; consequence: string } | null => {
-  let url: URL;
+  const verdict = readOrigin(value);
 
-  try {
-    url = new URL(value);
-  } catch {
-    return {
-      level: 'error',
-      because: value.includes('://')
-        ? `is not a URL (${value}).`
-        : `has no scheme (${value}).`,
-      consequence:
-        'Write it as a full origin, such as https://example.com. Without ' +
-        'one, sign-in has no canonical origin and refuses every request.',
-    };
+  switch (verdict.kind) {
+    case 'ok':
+      return null;
+
+    case 'not-a-url':
+      return {
+        level: 'error',
+        because: verdict.hasScheme
+          ? `is not a URL (${value}).`
+          : `has no scheme (${value}).`,
+        consequence:
+          'Write it as a full origin, such as https://example.com. Without ' +
+          'one, sign-in has no canonical origin and refuses every request.',
+      };
+
+    case 'bad-scheme':
+      return {
+        level: 'error',
+        because: `uses the ${verdict.scheme} scheme.`,
+        consequence:
+          'It must be http or https. Sign-in has no canonical origin and ' +
+          'refuses every request.',
+      };
+
+    case 'credentials':
+      return {
+        level: 'error',
+        because: 'contains credentials before the host.',
+        consequence:
+          `The host it actually resolves to is ${verdict.host}, which is ` +
+          'not what it reads as. Remove them. Sign-in refuses every request ' +
+          'until this is a plain origin.',
+      };
+
+    case 'extra-path':
+      return {
+        level: 'warning',
+        because: 'has a path, query or fragment.',
+        consequence:
+          `Only the origin is used, so this behaves as ${verdict.origin}. ` +
+          'Serving the App under a subpath is not supported.',
+      };
   }
-
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
-    return {
-      level: 'error',
-      because: `uses the ${url.protocol.replace(':', '')} scheme.`,
-      consequence:
-        'It must be http or https. Sign-in has no canonical origin and ' +
-        'refuses every request.',
-    };
-  }
-
-  if (url.username !== '' || url.password !== '') {
-    return {
-      level: 'error',
-      because: 'contains credentials before the host.',
-      consequence:
-        `The host it actually resolves to is ${url.host}, which is not ` +
-        'what it reads as. Remove them. Sign-in refuses every request ' +
-        'until this is a plain origin.',
-    };
-  }
-
-  if (url.pathname !== '/' || url.search !== '' || url.hash !== '') {
-    return {
-      level: 'warning',
-      because: 'has a path, query or fragment.',
-      consequence:
-        `Only the origin is used, so this behaves as ${url.origin}. ` +
-        'Serving the App under a subpath is not supported.',
-    };
-  }
-
-  return null;
 };
 
 export const configProblems = (

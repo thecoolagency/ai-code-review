@@ -59,25 +59,67 @@ export const parseIgnoreList = (raw: string): string[] =>
     .map((line) => line.trim())
     .filter((line) => line !== '');
 
-const envIgnoreList = (): string[] =>
-  parseIgnoreList(process.env.IGNORE || process.env.ignore || '');
+/**
+ * Values that ask, in so many words, for nothing to be skipped.
+ *
+ * Saved settings can express "review everything" by storing an empty string,
+ * because the store keeps empty and absent apart. An environment variable
+ * cannot: IGNORE='' and an unset IGNORE are indistinguishable once read
+ * through `||`, and treating blank as "skip nothing" would mean a variable
+ * that failed to interpolate silently disabled the default. So the intent
+ * has to be spelled out, and it is spelled the way MAX_PATCH_LENGTH already
+ * spells its own opt-out, rather than inventing a second vocabulary.
+ *
+ * This matters for container and CI deployments, where environment variables
+ * are the only configuration surface and no settings page is reachable.
+ */
+const SKIP_NOTHING = new Set(['none', 'off', 'nothing', 'everything']);
 
+/**
+ * The deployment-wide list, or [] when IGNORE asks for nothing to be
+ * skipped, or null when it says nothing at all.
+ *
+ * Three outcomes rather than two: [] and null both have no entries, but []
+ * is a decision that must stop the fallback to the built-in default, and
+ * null must not.
+ */
+const envIgnoreList = (): string[] | null => {
+  const raw = process.env.IGNORE ?? process.env.ignore;
+
+  if (raw == null || raw.trim() === '') {
+    return null;
+  }
+
+  if (SKIP_NOTHING.has(raw.trim().toLowerCase())) {
+    return [];
+  }
+
+  // Any other non-blank value is a list. It cannot be checked for sense:
+  // a list whose entries match no path in the repository is indistinguishable
+  // from a typo, and both review everything. That was already true of IGNORE
+  // before the sentinel existed; what the sentinel adds is a way to mean it
+  // on purpose. Blank is the one case kept out of this, because a variable
+  // that failed to interpolate should not read as a decision.
+  return parseIgnoreList(raw);
+};
 
 /**
  * The list in force for an installation, given whatever it has stored.
  *
  * Kept as one function because the precedence is the whole point and was
  * previously spread across the call site: a stored list wins, then IGNORE,
- * then the built-in default. Only the last step is new.
+ * then the built-in default.
+ *
+ * Each step can say "skip nothing" and be obeyed: a stored empty string, or
+ * IGNORE set to none/off. What cannot say it is a blank IGNORE, which reads
+ * as unset.
  */
 export const resolveIgnoreList = (stored: string | null | undefined): string[] => {
   if (stored != null) {
     return parseIgnoreList(stored);
   }
 
-  const fromEnv = envIgnoreList();
-
-  return fromEnv.length > 0 ? fromEnv : [...DEFAULT_IGNORE_LIST];
+  return envIgnoreList() ?? [...DEFAULT_IGNORE_LIST];
 };
 
 /**
@@ -94,3 +136,45 @@ export const resolveIgnoreList = (stored: string | null | undefined): string[] =
  */
 export const inheritedIgnoreText = (): string =>
   resolveIgnoreList(null).join('\n');
+
+/**
+ * Whether one ignore entry covers one changed path.
+ *
+ * Matching is by path segment, at any depth. `dist/` covers `dist/app.js`
+ * and `packages/web/dist/app.js` alike; `package-lock.json` covers the one
+ * at the root and `frontend/package-lock.json`. Before this, matching was
+ * anchored to the repository root, which made the built-in default miss
+ * exactly the repositories that most need it: in a monorepo every generated
+ * directory lives under a workspace, so `dist/` skipped nothing at all while
+ * appearing to be configured. Measured before the change - `dist/app.js` was
+ * skipped and `packages/web/dist/app.js` was reviewed.
+ *
+ * A leading `/` anchors an entry to the root, for the case where only the
+ * top-level directory is meant. `/dist/` covers `dist/app.js` and nothing
+ * nested. No path in a repository starts with `/`, so no list that already
+ * worked can have used that form, and nothing silently changes meaning.
+ *
+ * The comparison is on segment boundaries rather than a bare substring, so
+ * `dist/` does not match `distribution/notes.ts` or `mydist/app.js`, and
+ * `package-lock.json` does not match `my-package-lock.json`. There is still
+ * no glob support: an entry is a literal path or directory, never a pattern.
+ */
+const covers = (filename: string, entry: string): boolean => {
+  if (entry.startsWith('/')) {
+    const anchored = entry.slice(1);
+
+    return anchored.endsWith('/')
+      ? filename.startsWith(anchored)
+      : filename === anchored;
+  }
+
+  if (entry.endsWith('/')) {
+    return filename.startsWith(entry) || filename.includes(`/${entry}`);
+  }
+
+  return filename === entry || filename.endsWith(`/${entry}`);
+};
+
+/** Whether a changed file is covered by the ignore list. */
+export const isIgnored = (filename: string, ignoreList: string[]): boolean =>
+  ignoreList.some((entry) => covers(filename, entry));
