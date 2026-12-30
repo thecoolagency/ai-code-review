@@ -185751,7 +185751,7 @@ function wrappy (fn, cb) {
 
 /***/ }),
 
-/***/ 52002:
+/***/ 80280:
 /***/ ((__unused_webpack_module, __webpack_exports__, __nccwpck_require__) => {
 
 "use strict";
@@ -185760,9 +185760,55 @@ __nccwpck_require__.r(__webpack_exports__);
 
 // EXPORTS
 __nccwpck_require__.d(__webpack_exports__, {
-  "DEFAULT_IGNORE_LIST": () => (/* binding */ DEFAULT_IGNORE_LIST),
+  "DEFAULT_IGNORE_LIST": () => (/* reexport */ DEFAULT_IGNORE_LIST),
   "robot": () => (/* binding */ robot)
 });
+
+;// CONCATENATED MODULE: ./src/ignore-defaults.ts
+/**
+ * What to skip when an installation has configured nothing at all.
+ *
+ * Its own module because two very different places need it and neither
+ * should drag the other in: src/bot.ts decides what to review, and
+ * src/settings-page.ts shows the list in the form. Importing bot.ts into the
+ * settings page would pull Probot and the whole review path into a page that
+ * renders HTML.
+ *
+ * These are common generated and dependency paths rather than strictly
+ * generated output - vendor/ in particular often holds deliberately
+ * committed dependencies. Reviewing any of them is a poor use of the budget:
+ * large enough to crowd out the real changes, not written by hand so a
+ * finding is not actionable, and mostly replaced wholesale by the next
+ * build. This repository watched the App review its own 7.8 MB committed
+ * bundle and post findings about it.
+ *
+ * Matched from the repository root like every other entry, so a monorepo's
+ * packages/web/dist/ is NOT covered and belongs in that project's settings.
+ * Paths specific to one project, such as this repository's own action/,
+ * likewise stay out of here.
+ */
+const DEFAULT_IGNORE_LIST = [
+    'node_modules/',
+    'dist/',
+    'build/',
+    'vendor/',
+    'coverage/',
+    '.next/',
+    'package-lock.json',
+    'yarn.lock',
+    'pnpm-lock.yaml',
+];
+/**
+ * The same list as the settings form holds it, one path per line.
+ *
+ * The form pre-fills with this when an installation has stored nothing, so
+ * what will be skipped is visible in the product rather than only in the
+ * README - and so that an empty box unambiguously means "skip nothing".
+ * Without it, a first save of nothing but an API key submitted an empty
+ * ignore field, which stored an empty override and silently opted every
+ * hosted installation out of this list.
+ */
+const DEFAULT_IGNORE_TEXT = DEFAULT_IGNORE_LIST.join('\n');
 
 ;// CONCATENATED MODULE: ./node_modules/openai/internal/tslib.mjs
 function __classPrivateFieldSet(receiver, state, value, kind, f) {
@@ -199419,6 +199465,7 @@ var bot_awaiter = (undefined && undefined.__awaiter) || function (thisArg, _argu
 
 
 
+
 const APP_PAGE = 'https://github.com/apps/codereview-ai-tca';
 /**
  * Where a customer sets their own key. Falls back to the App's GitHub page
@@ -199503,43 +199550,13 @@ const parseIgnoreList = (raw) => raw
     .filter((line) => line !== '');
 const envIgnoreList = () => parseIgnoreList(process.env.IGNORE || process.env.ignore || '');
 /**
- * What to skip when an installation has configured nothing at all.
- *
- * Generated output is the worst thing this bot can spend a review on. It is
- * large, so it consumes the patch budget that real changes need; it is not
- * written by hand, so a finding in it is not actionable; and it changes
- * wholesale with every build, so it dominates the diff. This repository
- * watched the bot review its own 7.8 MB committed bundle and post findings
- * about it, having mistaken a generated file for source.
- *
- * These are directories and lockfiles whose contents are produced by a tool
- * in essentially every ecosystem, so skipping them costs a new installation
- * nothing and saves it the tokens. Anything specific to one project, such as
- * this repository's own `action/`, belongs in that project's settings rather
- * than here.
- *
- * Deliberately NOT applied when a list is configured. An explicit list
- * replaces this one, and a stored empty string still means "ignore nothing",
- * so an installation can always opt out of every entry here.
- */
-const DEFAULT_IGNORE_LIST = [
-    'node_modules/',
-    'dist/',
-    'build/',
-    'vendor/',
-    'coverage/',
-    '.next/',
-    'package-lock.json',
-    'yarn.lock',
-    'pnpm-lock.yaml',
-];
-/**
  * The list in force for an installation, given whatever it has stored.
  *
  * Kept as one function because the precedence is the whole point and was
  * previously spread across the call site: a stored list wins, then IGNORE,
  * then the built-in default. Only the last step is new.
  */
+
 const resolveIgnoreList = (stored) => {
     if (stored != null) {
         return parseIgnoreList(stored);
@@ -207857,7 +207874,7 @@ var __webpack_exports__ = {};
 // This entry need to be wrapped in an IIFE because it need to be isolated against other modules in the chunk.
 (() => {
 const { run } = __nccwpck_require__(93159);
-const { robot } = __nccwpck_require__(52002);
+const { robot } = __nccwpck_require__(80280);
 
 run(robot);
 

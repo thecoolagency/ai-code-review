@@ -148,6 +148,12 @@ An installation's saved list wins; then `IGNORE`; then this default. Each
 that wants its generated output reviewed can have it, and saving an empty
 list still means "skip nothing".
 
+The settings page pre-fills its ignore box with this list when an
+installation has stored nothing, so what will be skipped is visible there
+rather than only here. Saving then records it explicitly, and emptying the
+box means "skip nothing" — unambiguously, since the box is never empty
+merely because nothing was configured.
+
 One asymmetry worth knowing: an empty or whitespace-only `IGNORE` cannot be
 told apart from an unset one, so it falls back to this default. Only a saved
 empty list in the settings page means "skip nothing". Paths specific to one

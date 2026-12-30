@@ -1,4 +1,5 @@
 import { Context, Probot } from 'probot';
+import { DEFAULT_IGNORE_LIST } from './ignore-defaults.js';
 
 import { Chat } from './chat.js';
 import { reportConfigProblems } from './config-check.js';
@@ -122,37 +123,6 @@ const parseIgnoreList = (raw: string): string[] =>
 const envIgnoreList = (): string[] =>
   parseIgnoreList(process.env.IGNORE || process.env.ignore || '');
 
-/**
- * What to skip when an installation has configured nothing at all.
- *
- * Generated output is the worst thing this bot can spend a review on. It is
- * large, so it consumes the patch budget that real changes need; it is not
- * written by hand, so a finding in it is not actionable; and it changes
- * wholesale with every build, so it dominates the diff. This repository
- * watched the bot review its own 7.8 MB committed bundle and post findings
- * about it, having mistaken a generated file for source.
- *
- * These are directories and lockfiles whose contents are produced by a tool
- * in essentially every ecosystem, so skipping them costs a new installation
- * nothing and saves it the tokens. Anything specific to one project, such as
- * this repository's own `action/`, belongs in that project's settings rather
- * than here.
- *
- * Deliberately NOT applied when a list is configured. An explicit list
- * replaces this one, and a stored empty string still means "ignore nothing",
- * so an installation can always opt out of every entry here.
- */
-export const DEFAULT_IGNORE_LIST: readonly string[] = [
-  'node_modules/',
-  'dist/',
-  'build/',
-  'vendor/',
-  'coverage/',
-  '.next/',
-  'package-lock.json',
-  'yarn.lock',
-  'pnpm-lock.yaml',
-];
 
 /**
  * The list in force for an installation, given whatever it has stored.
@@ -161,6 +131,8 @@ export const DEFAULT_IGNORE_LIST: readonly string[] = [
  * previously spread across the call site: a stored list wins, then IGNORE,
  * then the built-in default. Only the last step is new.
  */
+export { DEFAULT_IGNORE_LIST };
+
 const resolveIgnoreList = (stored: string | null | undefined): string[] => {
   if (stored != null) {
     return parseIgnoreList(stored);

@@ -1,4 +1,5 @@
 import { escapeHtml } from './http.js';
+import { DEFAULT_IGNORE_TEXT } from './ignore-defaults.js';
 import type { Installation } from './github-auth.js';
 
 /**
@@ -146,7 +147,17 @@ const installationSection = (view: InstallationView): string => {
             </label>
             <textarea id="ignore-${escapeHtml(id)}" name="ignore" rows="3"
                       placeholder="package-lock.json">${escapeHtml(
-                        view.ignore ?? '',
+                        // Pre-filled with the built-in default when this
+                        // installation has stored nothing, so what will be
+                        // skipped is visible here rather than only in the
+                        // README. It also makes an empty box mean exactly
+                        // one thing: before this, a first save of nothing
+                        // but an API key submitted an empty ignore field,
+                        // which stored an empty override and opted the
+                        // installation out of the default without anyone
+                        // choosing that. A stored empty string still renders
+                        // empty, because that customer did choose it.
+                        view.ignore ?? DEFAULT_IGNORE_TEXT,
                       )}</textarea>
           </div>
         </div>
