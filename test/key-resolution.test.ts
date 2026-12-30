@@ -649,6 +649,32 @@ describe('per-installation review options', () => {
 
     expect(mockCodeReview).toHaveBeenCalled();
   });
+
+  test('an emptied ignore list also beats the built-in default', async () => {
+    // The case above proves an emptied list beats a deployment-wide IGNORE.
+    // With no IGNORE set there is still the built-in default to beat, and
+    // dist/ is in it - so without this, "skip nothing" would quietly stop
+    // meaning nothing for exactly the files the default names.
+    delete process.env.IGNORE;
+    mockedStore.getSettings.mockResolvedValue(
+      settings({ openaiApiKey: 'sk-customer', ignore: '' }),
+    );
+
+    mockAccessToken();
+    mockCompare({
+      commits: [{ sha: 'head-sha' }],
+      files: [
+        { filename: 'dist/index.js', status: 'modified', patch: PATCH },
+      ],
+    });
+
+    await probot.receive({
+      name: 'pull_request',
+      payload: { ...payload, action: 'opened' },
+    } as any);
+
+    expect(mockCodeReview).toHaveBeenCalled();
+  });
 });
 
 describe('uninstalling', () => {

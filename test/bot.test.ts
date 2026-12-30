@@ -291,10 +291,11 @@ describe('code review bot', () => {
   /**
    * An empty IGNORE cannot be told apart from an unset one, so it falls back
    * to the default rather than meaning "skip nothing". Only a saved empty
-   * list carries that meaning. Asserted so the asymmetry is deliberate and
-   * visible rather than an accident of `||`.
+   * list carries that meaning, which needs the store and so is asserted in
+   * key-resolution.test.ts rather than here. Both halves are tested because
+   * the asymmetry should be deliberate, not an accident of `||`.
    */
-  test('an empty IGNORE falls back to the default, unlike a saved empty list', async () => {
+  test('an empty IGNORE falls back to the default', async () => {
     process.env.IGNORE = '   ';
 
     mockAccessToken();
