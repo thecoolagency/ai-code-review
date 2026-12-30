@@ -1,7 +1,12 @@
 import { Readable } from 'node:stream';
 import type { IncomingMessage } from 'node:http';
 
-import { baseUrl, readForm, sendHtml } from '../src/http';
+import {
+  baseUrl,
+  configuredOrigin,
+  readForm,
+  sendHtml,
+} from '../src/http';
 
 /** A request whose body is still in the stream, as on a plain Node server. */
 const streamed = (body: string): IncomingMessage =>
@@ -195,5 +200,100 @@ describe('sendHtml headers', () => {
     expect(headers['Cache-Control']).toBe('no-store');
     expect(headers['X-Content-Type-Options']).toBe('nosniff');
     expect(headers['X-Frame-Options']).toBe('DENY');
+  });
+});
+
+describe('APP_BASE_URL is validated, not taken at face value', () => {
+  const req = { headers: { host: 'fallback.example' } } as IncomingMessage;
+  const keys = ['APP_BASE_URL', 'VERCEL_URL', 'VERCEL_PROJECT_PRODUCTION_URL'];
+  const saved: Record<string, string | undefined> = {};
+
+  beforeEach(() => {
+    for (const key of keys) {
+      saved[key] = process.env[key];
+      delete process.env[key];
+    }
+  });
+
+  afterEach(() => {
+    for (const key of keys) {
+      const value = saved[key];
+
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+  });
+
+  /**
+   * The value this App was nearly configured with. A bare host is not a URL,
+   * so the redirect_uri built from it is not one either, and GitHub answers
+   * "The redirect_uri is not associated with this application" without
+   * naming the variable at fault.
+   */
+  test('a host with no scheme is not an origin', () => {
+    process.env.APP_BASE_URL = 'ai-code-review.dev';
+
+    expect(configuredOrigin()).toBeNull();
+  });
+
+  test('a non-http scheme is not an origin', () => {
+    process.env.APP_BASE_URL = 'ftp://example.com';
+
+    expect(configuredOrigin()).toBeNull();
+  });
+
+  /**
+   * Reads as trusted.example, resolves to attacker.example. Normalizing it
+   * to the host it really means would silently accept the deception; there
+   * is no legitimate reason to write one here.
+   */
+  test('credentials before the host are refused outright', () => {
+    process.env.APP_BASE_URL = 'https://trusted.example@attacker.example';
+
+    expect(configuredOrigin()).toBeNull();
+  });
+
+  test('a path, query or fragment is normalized away', () => {
+    process.env.APP_BASE_URL = 'https://example.com/app?x=1#y';
+
+    expect(configuredOrigin()).toBe('https://example.com');
+  });
+
+  /**
+   * api/settings/key.ts compares this against a browser's Origin, which
+   * carries neither a default port nor upper case, so the stored form has to
+   * be folded the same way or the comparison fails on a value that looks
+   * correct.
+   */
+  test('host case and the default port are folded, as a browser sends them', () => {
+    process.env.APP_BASE_URL = 'https://EXAMPLE.com:443';
+
+    expect(configuredOrigin()).toBe('https://example.com');
+  });
+
+  test('a trailing slash is still accepted', () => {
+    process.env.APP_BASE_URL = 'https://example.com/';
+
+    expect(configuredOrigin()).toBe('https://example.com');
+  });
+
+  // http stays usable: the integration suite and local development both run
+  // against a loopback address over http.
+  test('http is allowed, for local development', () => {
+    process.env.APP_BASE_URL = 'http://127.0.0.1:3000';
+
+    expect(configuredOrigin()).toBe('http://127.0.0.1:3000');
+  });
+
+  // baseUrl is the forgiving caller: it has a request to fall back on, so an
+  // unusable value leaves it where it would be with nothing configured.
+  // /api/auth/login calls configuredOrigin instead, and fails closed.
+  test('an unusable value leaves baseUrl on the request host', () => {
+    process.env.APP_BASE_URL = 'ai-code-review.dev';
+
+    expect(baseUrl(req)).toBe('https://fallback.example');
   });
 });

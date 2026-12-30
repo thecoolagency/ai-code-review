@@ -38,6 +38,73 @@ export type Problem = {
 const isSet = (value: unknown): value is string =>
   typeof value === 'string' && value.trim() !== '';
 
+/**
+ * What is wrong with a configured origin, or null when nothing is.
+ *
+ * The split between error and warning tracks what src/http.ts does with the
+ * value, so the preflight never promises more or less than the code
+ * delivers. parseOrigin returns null for everything reported here as an
+ * error, which makes sign-in fail closed; it normalizes the warning case
+ * away and carries on.
+ *
+ * Worth checking at all because a wrong APP_BASE_URL does not fail where it
+ * is set. It surfaces later as two unrelated-looking errors — GitHub
+ * refusing the redirect_uri, and the settings form rejected as cross-site —
+ * and neither names this variable.
+ */
+const originFault = (
+  value: string,
+): { level: 'error' | 'warning'; because: string; consequence: string } | null => {
+  let url: URL;
+
+  try {
+    url = new URL(value);
+  } catch {
+    return {
+      level: 'error',
+      because: value.includes('://')
+        ? `is not a URL (${value}).`
+        : `has no scheme (${value}).`,
+      consequence:
+        'Write it as a full origin, such as https://example.com. Without ' +
+        'one, sign-in has no canonical origin and refuses every request.',
+    };
+  }
+
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    return {
+      level: 'error',
+      because: `uses the ${url.protocol.replace(':', '')} scheme.`,
+      consequence:
+        'It must be http or https. Sign-in has no canonical origin and ' +
+        'refuses every request.',
+    };
+  }
+
+  if (url.username !== '' || url.password !== '') {
+    return {
+      level: 'error',
+      because: 'contains credentials before the host.',
+      consequence:
+        `The host it actually resolves to is ${url.host}, which is not ` +
+        'what it reads as. Remove them. Sign-in refuses every request ' +
+        'until this is a plain origin.',
+    };
+  }
+
+  if (url.pathname !== '/' || url.search !== '' || url.hash !== '') {
+    return {
+      level: 'warning',
+      because: 'has a path, query or fragment.',
+      consequence:
+        `Only the origin is used, so this behaves as ${url.origin}. ` +
+        'Serving the App under a subpath is not supported.',
+    };
+  }
+
+  return null;
+};
+
 export const configProblems = (
   env: NodeJS.ProcessEnv = process.env,
 ): Problem[] => {
@@ -161,15 +228,50 @@ export const configProblems = (
   }
 
   if (!isSet(env.APP_BASE_URL)) {
-    problems.push({
-      level: 'warning',
-      variable: 'APP_BASE_URL',
-      message:
-        'APP_BASE_URL is not set, so links and the OAuth redirect are built ' +
-        'from the request Host header. That works behind a single trusted ' +
-        'proxy and breaks confusingly anywhere else — the redirect must also ' +
-        'match a Callback URL registered on the App.',
-    });
+    // Not set is fatal only when nothing else supplies an origin. On Vercel
+    // one is derived, so the failure mode there is subtler and deserves its
+    // own wording: the derived value is the shortest production domain,
+    // which on this very App is the apex that 308-redirects to www. Sign-in
+    // then compares the arriving Host, www, against the apex, and refuses
+    // every request with a 400. That cost an evening to find.
+    const derived =
+      isSet(env.VERCEL_PROJECT_PRODUCTION_URL) || isSet(env.VERCEL_URL);
+
+    problems.push(
+      derived
+        ? {
+            level: 'warning',
+            variable: 'APP_BASE_URL',
+            message:
+              'APP_BASE_URL is not set, so the canonical origin is derived ' +
+              "from Vercel's own variables. That is the shortest production " +
+              'domain, which is not necessarily the one that serves: if an ' +
+              'apex redirects to www, sign-in compares the arriving host ' +
+              'against the apex and refuses every request. Set it ' +
+              'explicitly to the origin that actually serves.',
+          }
+        : {
+            level: 'error',
+            variable: 'APP_BASE_URL',
+            message:
+              'DATABASE_URL is set but nothing gives this deployment a ' +
+              'canonical origin. Sign-in refuses every request rather than ' +
+              'trust a Host header the caller supplied, so nobody can reach ' +
+              'the settings page. Set APP_BASE_URL to the origin the App is ' +
+              'served from, which must also match a Callback URL registered ' +
+              'on the App.',
+          },
+    );
+  } else {
+    const fault = originFault(env.APP_BASE_URL.trim());
+
+    if (fault) {
+      problems.push({
+        level: fault.level,
+        variable: 'APP_BASE_URL',
+        message: `APP_BASE_URL ${fault.because} ${fault.consequence}`,
+      });
+    }
   }
 
   return problems;

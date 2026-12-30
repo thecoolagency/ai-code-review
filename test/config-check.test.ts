@@ -147,9 +147,17 @@ describe('configuration coherence', () => {
       expect(levels({ ALLOW_SHARED_KEY: 'true' })).toEqual([]);
     });
 
-    test('a missing base URL is a warning, not an error', () => {
+    /**
+     * An error, not a warning, since eca6795 made sign-in fail closed. With
+     * nothing to derive an origin from, configuredOrigin returns null and
+     * /api/auth/login answers 500 to every request, so the settings feature
+     * cannot work at all - which is this file's definition of an error. The
+     * old warning, and its text about falling back to the Host header,
+     * described behaviour that no longer exists.
+     */
+    test('a missing base URL is an error: nobody can sign in', () => {
       expect(levels({ APP_BASE_URL: undefined })).toEqual([
-        'warning:APP_BASE_URL',
+        'error:APP_BASE_URL',
       ]);
     });
 
@@ -164,7 +172,7 @@ describe('configuration coherence', () => {
       ).toEqual([
         'error:ENCRYPTION_KEY',
         'error:GITHUB_CLIENT_ID',
-        'warning:APP_BASE_URL',
+        'error:APP_BASE_URL',
       ]);
     });
   });
@@ -232,7 +240,14 @@ describe('configuration coherence', () => {
  * misled, so the behaviour is now real and tested.
  */
 describe('reporting problems', () => {
-  const broken = { DATABASE_URL: 'postgres://x/y' } as NodeJS.ProcessEnv;
+  // OPENAI_API_KEY is here to keep a warning in the mix: with a store
+  // configured it is ignored, which is reported as one. Without it this
+  // fixture now yields only errors, and the test below could not show that
+  // warnings reach console.warn at all.
+  const broken = {
+    DATABASE_URL: 'postgres://x/y',
+    OPENAI_API_KEY: 'sk-ignored',
+  } as NodeJS.ProcessEnv;
   let error: jest.SpyInstance;
   let warn: jest.SpyInstance;
 
@@ -250,7 +265,9 @@ describe('reporting problems', () => {
   test('logs errors and warnings on the first call', () => {
     reportConfigProblems(broken);
 
-    expect(error).toHaveBeenCalledTimes(2);
+    // ENCRYPTION_KEY, GITHUB_CLIENT_ID and APP_BASE_URL are errors;
+    // OPENAI_API_KEY being ignored is the warning.
+    expect(error).toHaveBeenCalledTimes(3);
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
@@ -272,7 +289,8 @@ describe('reporting problems', () => {
     const second = reportConfigProblems(broken);
 
     expect(second).toEqual(first);
-    expect(second).toHaveLength(3);
+    // ENCRYPTION_KEY, GITHUB_CLIENT_ID, APP_BASE_URL, OPENAI_API_KEY.
+    expect(second).toHaveLength(4);
   });
 
   test('a problem-free configuration logs nothing at all', () => {
@@ -319,5 +337,77 @@ describe('reporting problems', () => {
 
     // Treated as unset: no store, so the Action path's warnings only.
     expect(configProblems(env).every((p) => p.level === 'warning')).toBe(true);
+  });
+});
+
+/**
+ * A wrong APP_BASE_URL does not fail where it is set. It surfaces later as
+ * two errors that name something else entirely — GitHub refusing the
+ * redirect_uri, and the settings form rejected as cross-site — so the
+ * preflight is the only place an operator finds out cheaply. Both of those
+ * were hit for real on the first deployment.
+ */
+describe('APP_BASE_URL is checked for shape, not just presence', () => {
+  const message = (over: Record<string, string | undefined>) =>
+    configProblems(env(over)).find((p) => p.variable === 'APP_BASE_URL')
+      ?.message ?? '';
+
+  test('a well-formed origin raises nothing', () => {
+    expect(levels()).not.toContain('error:APP_BASE_URL');
+    expect(levels()).not.toContain('warning:APP_BASE_URL');
+  });
+
+  test('a host with no scheme is an error that says so', () => {
+    expect(levels({ APP_BASE_URL: 'ai-code-review.dev' })).toContain(
+      'error:APP_BASE_URL',
+    );
+    expect(message({ APP_BASE_URL: 'ai-code-review.dev' })).toContain(
+      'no scheme',
+    );
+  });
+
+  test('a non-http scheme is an error', () => {
+    expect(levels({ APP_BASE_URL: 'ftp://example.com' })).toContain(
+      'error:APP_BASE_URL',
+    );
+  });
+
+  test('credentials are an error naming the host it really resolves to', () => {
+    const over = { APP_BASE_URL: 'https://trusted.example@attacker.example' };
+
+    expect(levels(over)).toContain('error:APP_BASE_URL');
+    expect(message(over)).toContain('attacker.example');
+  });
+
+  // Normalized away rather than refused, so it still works - which is why
+  // this is a warning and not an error. The levels have to track what
+  // src/http.ts actually does with the value.
+  test('a path is a warning, and says what it behaves as', () => {
+    const over = { APP_BASE_URL: 'https://example.com/app' };
+
+    expect(levels(over)).toContain('warning:APP_BASE_URL');
+    expect(message(over)).toContain('https://example.com');
+  });
+
+  test('unset with nothing else to derive from is an error', () => {
+    expect(levels({ APP_BASE_URL: undefined })).toContain(
+      'error:APP_BASE_URL',
+    );
+  });
+
+  /**
+   * On Vercel an origin is still derived, so this is not fatal - but the
+   * derived value is the shortest production domain, which on this App is
+   * the apex that redirects to www. Sign-in then compares the arriving host
+   * against the apex and refuses every request.
+   */
+  test('unset on Vercel is a warning about the domain that serves', () => {
+    const over = {
+      APP_BASE_URL: undefined,
+      VERCEL_PROJECT_PRODUCTION_URL: 'example.com',
+    };
+
+    expect(levels(over)).toContain('warning:APP_BASE_URL');
+    expect(levels(over)).not.toContain('error:APP_BASE_URL');
   });
 });

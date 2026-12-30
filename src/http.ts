@@ -73,6 +73,51 @@ export const clearCookie = (res: ServerResponse, name: string): void =>
   setCookie(res, { name, value: '', maxAge: 0 });
 
 /**
+ * An absolute http or https origin, or null when the value is not one.
+ *
+ * APP_BASE_URL used to be taken at face value with only a trailing slash
+ * stripped, which let a plausible-looking value break sign-in in two ways at
+ * once and explain neither. "example.com" has no scheme, so the redirect_uri
+ * built from it is not a URL and GitHub answers "The redirect_uri is not
+ * associated with this application"; meanwhile api/settings/key.ts compares
+ * the browser's Origin against it, and an Origin always carries a scheme, so
+ * every save is rejected as cross-site. Both of those were hit for real
+ * during the first deployment, from a different cause, and cost an evening
+ * to track down — the preflight is the right place to catch the configured
+ * form of them.
+ *
+ * URL.origin does the normalizing: it drops a path, query or fragment, folds
+ * the host's case, and removes a default port, so the value compared against
+ * a browser's Origin is in the same shape the browser sends.
+ *
+ * Credentials are rejected rather than normalized away.
+ * "https://trusted.example@attacker.example" reads as trusted.example to a
+ * human and resolves to attacker.example, and nobody writes that on purpose.
+ */
+const parseOrigin = (value: string): string | null => {
+  let url: URL;
+
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    return null;
+  }
+
+  // http is allowed because the integration suite and local development run
+  // against http://127.0.0.1. Production is https by virtue of the Secure
+  // cookies, which a browser will not send back over http anyway.
+  if (url.username !== '' || url.password !== '') {
+    return null;
+  }
+
+  return url.origin;
+};
+
+/**
  * The origin this deployment was configured to serve from, or null when
  * nothing configures one.
  *
@@ -92,7 +137,7 @@ export const configuredOrigin = (): string | null => {
   const configured = process.env.APP_BASE_URL?.trim();
 
   if (configured) {
-    return configured.replace(/\/$/, '');
+    return parseOrigin(configured);
   }
 
   // Vercel exposes two hostnames and only one of them is usable here.
