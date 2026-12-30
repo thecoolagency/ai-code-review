@@ -247,6 +247,70 @@ describe('code review bot', () => {
   });
 
   /**
+   * Pins the limit, so nobody reads the default as broader than it is. Entries
+   * match from the repository root, so a monorepo's `packages/web/dist/` is
+   * NOT covered and has to be named in that project's own settings. Asserted
+   * rather than merely documented because it is the first thing someone will
+   * assume works, and the README now says plainly that it does not.
+   */
+  test('the default is root-anchored and misses a nested dist/', async () => {
+    mockAccessToken();
+    mockCompare({
+      commits: [{ sha: 'head-sha' }],
+      files: [
+        { filename: 'packages/web/dist/app.js', status: 'modified', patch: PATCH },
+      ],
+    });
+    nock('https://api.github.com')
+      .post(/\/repos\/hiimbex\/testing-things\/pulls\/1\/comments/)
+      .reply(200, {});
+
+    await probot.receive({ name: 'pull_request', payload } as any);
+
+    expect(mockCodeReview).toHaveBeenCalled();
+  });
+
+  // Same limit for an exact entry: only the lockfile at the root is covered.
+  test('the default does not cover a nested lockfile', async () => {
+    mockAccessToken();
+    mockCompare({
+      commits: [{ sha: 'head-sha' }],
+      files: [
+        { filename: 'frontend/package-lock.json', status: 'modified', patch: PATCH },
+      ],
+    });
+    nock('https://api.github.com')
+      .post(/\/repos\/hiimbex\/testing-things\/pulls\/1\/comments/)
+      .reply(200, {});
+
+    await probot.receive({ name: 'pull_request', payload } as any);
+
+    expect(mockCodeReview).toHaveBeenCalled();
+  });
+
+  /**
+   * An empty IGNORE cannot be told apart from an unset one, so it falls back
+   * to the default rather than meaning "skip nothing". Only a saved empty
+   * list carries that meaning. Asserted so the asymmetry is deliberate and
+   * visible rather than an accident of `||`.
+   */
+  test('an empty IGNORE falls back to the default, unlike a saved empty list', async () => {
+    process.env.IGNORE = '   ';
+
+    mockAccessToken();
+    mockCompare({
+      commits: [{ sha: 'head-sha' }],
+      files: [
+        { filename: 'dist/index.js', status: 'modified', patch: PATCH },
+      ],
+    });
+
+    await probot.receive({ name: 'pull_request', payload } as any);
+
+    expect(mockCodeReview).not.toHaveBeenCalled();
+  });
+
+  /**
    * An explicit list replaces the default rather than adding to it, so an
    * installation that wants its generated output reviewed can say so. If the
    * two were unioned instead, there would be no way back.
