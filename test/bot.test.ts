@@ -359,10 +359,12 @@ describe('code review bot', () => {
    * The asymmetry a reviewer raised on PR #9: saved settings can say "review
    * everything" by storing an empty string, but an environment variable
    * cannot, because blank and unset are indistinguishable through `||`. The
-   * sentinel is how a container or CI deployment says it, spelled the way
-   * MAX_PATCH_LENGTH already spells its own opt-out.
+   * sentinel is how a container or CI deployment says it.
+   *
+   * `nothing` is in the set and `everything` deliberately is not: see the
+   * test below for why.
    */
-  test.each(['none', 'off', 'NONE', '  none  '])(
+  test.each(['none', 'off', 'nothing', 'NONE', '  none  '])(
     'IGNORE=%s reviews generated output that the default would skip',
     async (sentinel) => {
       process.env.IGNORE = sentinel;
@@ -392,6 +394,29 @@ describe('code review bot', () => {
 
     await probot.receive({ name: 'pull_request', payload } as any);
 
+    expect(mockCodeReview).not.toHaveBeenCalled();
+  });
+
+  test('everything is a path, not a sentinel, because it reads backwards', async () => {
+    // It was a sentinel until a reviewer pointed out that in a variable
+    // called IGNORE, "everything" reads as "ignore everything" while doing
+    // the exact opposite - the one value in the set whose plain reading was
+    // inverted, and the expensive way round to be wrong.
+    //
+    // Note what this test does NOT do. Pointing it at dist/ would pass either
+    // way: as a sentinel nothing is skipped, and as a one-entry list nothing
+    // matches dist/ either, so both review it. The only way to tell them
+    // apart is a file the literal entry actually matches.
+    process.env.IGNORE = 'everything';
+    mockAccessToken();
+    mockCompare({
+      commits: [{ sha: 'head-sha' }],
+      files: [{ filename: 'everything', status: 'modified', patch: PATCH }],
+    });
+
+    await probot.receive({ name: 'pull_request', payload } as any);
+
+    // Skipped: 'everything' is an ordinary entry matching a file of that name.
     expect(mockCodeReview).not.toHaveBeenCalled();
   });
 

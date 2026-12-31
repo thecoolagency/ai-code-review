@@ -167,11 +167,14 @@ box means "skip nothing" — unambiguously, since the box is never empty
 merely because nothing was configured.
 
 To review everything from a deployment-wide variable, set `IGNORE` to `none`
-(or `off`, `nothing`, `everything`) — the same vocabulary `MAX_PATCH_LENGTH`
-uses for its own opt-out. A spelled-out value is needed because an empty or
-whitespace-only `IGNORE` cannot be told apart from an unset one, and a
-variable that failed to interpolate should not silently disable the default.
-In the settings page, saving an empty list says the same thing.
+(or `off`, `nothing`). Each reads the same way round as it behaves, completing
+"ignore ___". These are not the values `MAX_PATCH_LENGTH` takes, which are
+`unlimited`, `none`, `off` and `infinity`: the two overlap but are not the
+same set, since a list of paths has no use for `infinity`. A spelled-out
+value is needed because an empty or whitespace-only `IGNORE` cannot be told
+apart from an unset one, and a variable that failed to interpolate should not
+silently disable the default. In the settings page, saving an empty list
+says the same thing.
 
 Note that `none/` — with a trailing slash — is a directory called `none`, not
 the sentinel.

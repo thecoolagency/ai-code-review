@@ -1,21 +1,19 @@
 # The GitHub Action's Marketplace identity.
 #
-# `name` must be unique across every published action, user and organization
-# on GitHub, and GitHub rejects the release at publish time if it is not. It
-# is also the one field that cannot carry someone else's trademark: the
-# previous name and description said "ChatGPT", which is OpenAI's, and which
-# GitHub's Marketplace terms do not allow a third-party listing to use in a
-# way that suggests endorsement.
+# Two rules this name has to keep, both learned the hard way:
 #
-# It was inaccurate as well. This Action calls the OpenAI API with a model and
-# an endpoint the user configures (MODEL, OPENAI_API_ENDPOINT), so it is not
-# tied to ChatGPT and never was.
+#   1. It must be unique across every published action, user and organization
+#      on GitHub, or the release is rejected at publish time. Generic
+#      descriptors are the most contested category there, so a coined name is
+#      the safer choice.
+#   2. It must not carry someone else's trademark. The original name and
+#      description here said "ChatGPT", which is OpenAI's and which GitHub's
+#      Marketplace terms do not allow a third-party listing to use in a way
+#      suggesting endorsement. It was inaccurate too: this Action calls the
+#      OpenAI API with a model and endpoint the user configures.
 #
-# The name is Patchwatch because the Marketplace rejected both descriptive
-# names tried before it - "ChatGPT CodeReviewer" and "CodeReview AI" - as
-# already in use. Generic descriptors are the most contested category there;
-# a coined compound is far likelier to clear. The rest of the project uses the
-# same name, so a customer meets one name rather than two.
+# Keep it aligned with the settings pages, the README and the listing, so a
+# customer meets one name rather than two.
 name: Patchwatch
 description: 'Reviews pull requests with your own OpenAI key and posts inline comments'
 branding:

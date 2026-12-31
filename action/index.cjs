@@ -185829,13 +185829,23 @@ const parseIgnoreList = (raw) => raw
  * cannot: IGNORE='' and an unset IGNORE are indistinguishable once read
  * through `||`, and treating blank as "skip nothing" would mean a variable
  * that failed to interpolate silently disabled the default. So the intent
- * has to be spelled out, and it is spelled the way MAX_PATCH_LENGTH already
- * spells its own opt-out, rather than inventing a second vocabulary.
+ * has to be spelled out.
+ *
+ * `everything` used to be accepted here too, and it was a trap: in a variable
+ * called IGNORE, "everything" reads as "ignore everything" while it did the
+ * exact opposite, so a reader who trusted it could widen the review to a
+ * whole monorepo and pay for it. Every value below reads the same way round
+ * as it behaves - they all complete "ignore ___". Raised in review on PR #10.
+ *
+ * These are deliberately not MAX_PATCH_LENGTH's sentinels, which are
+ * `unlimited`, `none`, `off` and `infinity`. The two overlap at `none` and
+ * `off` and are not the same set: `unlimited` and `infinity` describe a
+ * number with no ceiling and mean nothing applied to a list of paths.
  *
  * This matters for container and CI deployments, where environment variables
  * are the only configuration surface and no settings page is reachable.
  */
-const SKIP_NOTHING = new Set(['none', 'off', 'nothing', 'everything']);
+const SKIP_NOTHING = new Set(['none', 'off', 'nothing']);
 /**
  * The deployment-wide list, or [] when IGNORE asks for nothing to be
  * skipped, or null when it says nothing at all.
