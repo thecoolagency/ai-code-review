@@ -1,4 +1,4 @@
-# CodeReview AI
+# Patchwatch
 
 > Reviews pull requests with your own OpenAI key and posts inline comments
 

@@ -26,7 +26,7 @@ const REPOSITORY = 'https://github.com/thecoolagency/ai-code-review';
 
 export const privacyPage = (): string =>
   layout(
-    'Privacy — CodeReview AI',
+    'Privacy — Patchwatch',
     `
     <h1>Privacy</h1>
     <p class="lede muted">What this App stores, what it sends elsewhere, and
@@ -107,7 +107,7 @@ export const privacyPage = (): string =>
 
 export const supportPage = (): string =>
   layout(
-    'Support — CodeReview AI',
+    'Support — Patchwatch',
     `
     <h1>Support</h1>
     <p class="lede muted">How to get help, and what to try first.</p>

@@ -11,10 +11,12 @@
 # an endpoint the user configures (MODEL, OPENAI_API_ENDPOINT), so it is not
 # tied to ChatGPT and never was.
 #
-# The name now matches what the rest of the project already calls itself - the
-# settings pages, the README and the App listing - so a customer meets one
-# name rather than two.
-name: CodeReview AI
+# The name is Patchwatch because the Marketplace rejected both descriptive
+# names tried before it - "ChatGPT CodeReviewer" and "CodeReview AI" - as
+# already in use. Generic descriptors are the most contested category there;
+# a coined compound is far likelier to clear. The rest of the project uses the
+# same name, so a customer meets one name rather than two.
+name: Patchwatch
 description: 'Reviews pull requests with your own OpenAI key and posts inline comments'
 branding:
   # Feather's pull-request glyph. The previous 'gift' was inherited from the

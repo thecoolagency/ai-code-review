@@ -36,7 +36,7 @@ considerably more awkward than transferring an unlisted one.
 ## Listing name
 
 ```
-CodeReview AI
+Patchwatch
 ```
 
 ## Short description
@@ -69,7 +69,7 @@ Free.
 The paragraph under the feature card. Two or three sentences.
 
 ```
-CodeReview AI reviews every pull request and leaves inline comments on what it
+Patchwatch reviews every pull request and leaves inline comments on what it
 finds. It runs on your own OpenAI API key, so the cost is yours, transparent,
 and capped by limits you set — and your code is never reviewed on someone
 else's account.
@@ -82,7 +82,7 @@ else's account.
 The long body of the listing. Markdown is supported.
 
 ```markdown
-CodeReview AI reads the diff of each pull request and posts its findings as
+Patchwatch reads the diff of each pull request and posts its findings as
 inline review comments, on the lines they concern.
 
 ### Your key, your account
