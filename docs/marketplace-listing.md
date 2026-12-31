@@ -87,43 +87,36 @@ else's account.
 
 ## Detailed description
 
-The long body of the listing. Markdown is supported.
+The long body of the listing. Markdown is supported. GitHub caps this field
+at 1,000 characters and wants 3-5 value propositions, each under its own
+level-three header; this is 998 across four. An earlier draft ran to 1,376
+and would have been rejected, so trim rather than add when editing it.
 
 ```markdown
-Patchwatch reads the diff of each pull request and posts its findings as
-inline review comments, on the lines they concern.
+Patchwatch reads each pull request's diff and posts findings as inline
+comments, on the lines they concern.
 
 ### Your key, your account
 
-You supply your own OpenAI API key on the App's settings page. Reviews are
-billed to your OpenAI account, at whatever rate you already pay, with no
-markup and no per-seat fee. The key is encrypted before it is stored, is
-never displayed again, and is deleted when you uninstall.
-
-That also means your code is reviewed under your own agreement with OpenAI
-rather than through a shared account you cannot see.
+You supply your own OpenAI API key. Reviews bill to your OpenAI account at
+the rate you already pay — no markup, no per-seat fee. The key is encrypted
+before it is stored, never shown again, and deleted when you uninstall.
 
 ### It skips what isn't worth reviewing
 
-Committed build output, vendored dependencies and lockfiles are skipped by
-default — `node_modules/`, `dist/`, `build/`, `vendor/`, `coverage/`,
-`.next/` and the three common lockfiles — at any depth, so a monorepo is
-covered without listing every workspace. Reviewing generated files wastes
-your budget and produces findings nobody can act on.
-
-You can replace that list with your own, per installation, and set a maximum
-diff size so one enormous file cannot consume a whole request.
+Build output, vendored dependencies and lockfiles are skipped by default —
+`node_modules/`, `dist/`, `build/`, `vendor/`, `coverage/`, `.next/` — at
+any depth, so a monorepo is covered without listing every workspace. You can
+replace that list per installation and cap the diff size.
 
 ### Configuration you can see
 
 One settings page per installation, showing the exclusion list actually in
-force rather than a guess at it, and whether a key is set. Organization
-installations are configurable by owners only.
+force, and whether a key is set. Organization installs are owner-only.
 
 ### Open source
 
-The App is open source. You can read exactly what it sends, what it stores
-and what it deletes, or run your own copy:
+Read what it sends, stores and deletes, or run your own copy:
 https://github.com/thecoolagency/ai-code-review
 ```
 

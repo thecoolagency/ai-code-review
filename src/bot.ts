@@ -297,6 +297,37 @@ export const robot = (app: Probot) => {
     }
   });
 
+  // GitHub requires a Marketplace listing to subscribe to the purchase events,
+  // so that the publisher learns about plan changes and cancellations. A
+  // free-only listing has no billing to run, so this records the event and
+  // nothing more.
+  //
+  // What it deliberately does NOT do is touch stored settings. A Marketplace
+  // cancellation is not an uninstall: the customer can cancel a plan and keep
+  // the App installed, and deleting their key here would break a working
+  // installation. Key deletion belongs to installation.deleted above, which is
+  // the event that actually means the App is gone.
+  app.on(
+    [
+      'marketplace_purchase.purchased',
+      'marketplace_purchase.changed',
+      'marketplace_purchase.cancelled',
+      'marketplace_purchase.pending_change',
+      'marketplace_purchase.pending_change_cancelled',
+    ],
+    async (context) => {
+      const { action, marketplace_purchase: purchase } = context.payload;
+
+      // The account login and plan are the whole point of the notification:
+      // without them the publisher knows a plan changed but not whose. Nothing
+      // else from the payload is recorded, and the privacy policy says so.
+      console.info(
+        `marketplace ${action}: ${purchase.account.login} ` +
+          `(${purchase.account.type}) on plan ${purchase.plan?.name ?? 'unknown'}`,
+      );
+    },
+  );
+
   app.on(
     [
       'pull_request.opened',

@@ -85,6 +85,14 @@ export const privacyPage = (): string =>
       printed whole, because printing a failed request whole would include
       its payload.</p>
 
+      <p>If you install through the GitHub Marketplace, the logs also record
+      the account name and plan from each Marketplace purchase, change or
+      cancellation event. GitHub requires a listing to subscribe to those
+      events, and the account name is what makes the notification mean
+      anything to the operator. Nothing else from those events is kept, and a
+      Marketplace cancellation does not delete your stored key, because it
+      does not uninstall the App; uninstalling does.</p>
+
       <h2>GitHub permissions</h2>
       <p>The App reads pull requests and repository contents in order to fetch
       the diff, and writes pull request comments in order to post a review. It

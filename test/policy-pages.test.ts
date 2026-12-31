@@ -93,6 +93,27 @@ describe('the privacy policy', () => {
    * that repoints the endpoint, so the page says that too - and this test
    * holds the claim to the code that makes it possible.
    */
+  test('the Marketplace-logging claim matches what the handler logs', () => {
+    expect(html).toMatch(/the account name and plan from each Marketplace/);
+    expect(html).toMatch(/cancellation does not delete your stored key/);
+
+    const bot = readFileSync('src/bot.ts', 'utf8');
+
+    // The page says the account name and plan are recorded. If the handler
+    // stops logging them, or starts logging more, the page is no longer true.
+    expect(bot).toContain('purchase.account.login');
+    expect(bot).toContain("purchase.plan?.name ?? 'unknown'");
+
+    // The page promises a cancellation leaves stored settings alone. Pin that
+    // the handler reaches for neither deletion path.
+    const handler = bot.slice(
+      bot.indexOf("'marketplace_purchase.purchased'"),
+      bot.indexOf("'pull_request.opened'"),
+    );
+    expect(handler).not.toContain('forgetInstallation');
+    expect(handler).not.toContain('deleteApiKey');
+  });
+
   test('the configurable-endpoint caveat matches what the code supports', () => {
     expect(html).toMatch(/point it at a different OpenAI-compatible provider/);
 
