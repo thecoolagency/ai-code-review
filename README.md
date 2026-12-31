@@ -1,10 +1,10 @@
 # Patchwatch
 
-> Reviews pull requests using an OpenAI-compatible API key and posts inline comments
+> Reviews pull requests on an OpenAI-compatible API with your own key, and posts inline comments
 
 When a pull request is opened or updated, the bot fetches the diff of each
-changed file, asks the OpenAI API for a brief review, and posts the response
-as a review comment on the pull request.
+changed file, asks the configured OpenAI-compatible API for a brief review,
+and posts the response as a review comment on the pull request.
 
 ## Install
 

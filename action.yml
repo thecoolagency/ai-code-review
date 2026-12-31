@@ -15,7 +15,7 @@
 # Keep it aligned with the settings pages, the README and the listing, so a
 # customer meets one name rather than two.
 name: Patchwatch
-description: 'Reviews pull requests using an OpenAI-compatible API key and posts inline comments'
+description: 'Reviews pull requests on an OpenAI-compatible API with your own key, and posts inline comments'
 branding:
   # Feather's pull-request glyph. The previous 'gift' was inherited from the
   # upstream template and said nothing about what this does.

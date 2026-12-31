@@ -42,11 +42,19 @@ Patchwatch
 ## Short description
 
 GitHub shows this in search results and under the name. Keep it under 80
-characters; this is 67.
+characters; this is 55.
 
 ```
-AI pull request reviews, on an OpenAI-compatible key and your rules
+AI pull request reviews, on your own key and your rules
 ```
+
+This deliberately does not say "OpenAI-compatible", though the Action's own
+description does. The difference is real: `OPENAI_API_ENDPOINT` is a
+deployment-wide variable, so whoever runs the Action in their own workflow
+chooses the provider, while a customer of this hosted App cannot — their key
+goes wherever this deployment is pointed, which is OpenAI. Advertising
+provider choice on the App listing would promise a setting the customer has
+no way to reach.
 
 ## Categories
 
