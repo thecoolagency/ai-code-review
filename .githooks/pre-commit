@@ -24,7 +24,12 @@ INPUTS='^(src/|rollup\.config\.cjs|package(-lock)?\.json|tsconfig\.json)'
 
 # Only when the staged change could alter the bundle. src/ is what ncc
 # compiles; the two configs and the dependency set decide how.
-if git diff --cached --name-only --diff-filter=ACMR | grep -qE "$INPUTS"; then
+#
+# D is in the filter, not just ACMR: deleting a source file changes the bundle
+# as surely as editing one, and leaving it out meant a commit that removed a
+# src/ file skipped the rebuild entirely. Raised in review on PR #10;
+# confirmed by staging a deletion and watching the hook exit 0.
+if git diff --cached --name-only --diff-filter=ACMRD | grep -qE "$INPUTS"; then
   :
 else
   exit 0
@@ -41,20 +46,24 @@ fi
 # the developer's uncommitted work if anything later fails, and silently
 # building the wrong half is how the bug happened. So the hook stops and the
 # person chooses.
-if git diff --name-only --diff-filter=ACMR | grep -qE "$INPUTS"; then
+if git diff --name-only --diff-filter=ACMRD | grep -qE "$INPUTS"; then
   echo "pre-commit: a file the bundle is built from has unstaged changes, so a" >&2
   echo "            rebuild would not match what you are committing:" >&2
-  git diff --name-only --diff-filter=ACMR | grep -E "$INPUTS" | sed 's/^/              /' >&2
+  git diff --name-only --diff-filter=ACMRD | grep -E "$INPUTS" | sed 's/^/              /' >&2
   echo "            Stage them, stash them, or commit with SKIP_BUNDLE_REBUILD=1" >&2
   echo "            and rebuild action/ yourself afterwards." >&2
   exit 1
 fi
 
-echo "pre-commit: src/ changed, rebuilding action/ so the bundle cannot go stale"
+echo "pre-commit: bundle inputs changed, rebuilding action/ so it cannot go stale"
 
-if ! npm run build >/dev/null 2>&1; then
-  echo "pre-commit: npm run build failed, so the bundle was not rebuilt." >&2
-  echo "            Fix the build, or commit with SKIP_BUNDLE_REBUILD=1." >&2
+# Output is not swallowed. Hiding it told the developer only that the build
+# failed, leaving them to run it again themselves to find out why - and the
+# compiler diagnostic is the whole reason they would.
+if ! npm run build; then
+  echo "pre-commit: npm run build failed (output above), so the bundle was" >&2
+  echo "            not rebuilt. Fix the build, or commit with" >&2
+  echo "            SKIP_BUNDLE_REBUILD=1." >&2
   exit 1
 fi
 
