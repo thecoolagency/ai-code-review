@@ -87,6 +87,21 @@ describe('the privacy policy', () => {
     expect(readFileSync('src/bot.ts', 'utf8')).toContain('describeError(e)');
   });
 
+  /**
+   * The page names OpenAI concretely, which is true of this deployment and is
+   * what a privacy policy should do. It is not true of a self-hosted copy
+   * that repoints the endpoint, so the page says that too - and this test
+   * holds the claim to the code that makes it possible.
+   */
+  test('the configurable-endpoint caveat matches what the code supports', () => {
+    expect(html).toMatch(/point it at a different OpenAI-compatible provider/);
+
+    // The caveat is only honest while the endpoint really is configurable.
+    expect(readFileSync('src/chat.ts', 'utf8')).toContain(
+      'process.env.OPENAI_API_ENDPOINT',
+    );
+  });
+
   test('links support, and support links back', () => {
     expect(html).toContain('/api/support');
     expect(supportPage()).toContain('/api/privacy');

@@ -67,6 +67,12 @@ export const privacyPage = (): string =>
       <p>Files you exclude are never sent. Diffs above the configured size
       limit are skipped rather than truncated. Both are configurable on the
       settings page.</p>
+      <p>This describes the deployment you are reading this page on, which
+      sends to OpenAI. The App speaks the OpenAI API, so an operator running
+      their own copy can point it at a different OpenAI-compatible provider,
+      and on such a deployment the diff goes there instead. If you are using
+      someone else's deployment and that distinction matters to you, ask the
+      operator which endpoint theirs is configured with.</p>
 
       <h2>What is sent anywhere else</h2>
       <p>Nothing. There is no analytics, no telemetry and no third-party

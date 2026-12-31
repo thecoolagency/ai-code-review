@@ -42,10 +42,10 @@ Patchwatch
 ## Short description
 
 GitHub shows this in search results and under the name. Keep it under 80
-characters; this is 63.
+characters; this is 67.
 
 ```
-AI pull request reviews, using your own OpenAI key and your rules
+AI pull request reviews, on an OpenAI-compatible key and your rules
 ```
 
 ## Categories
