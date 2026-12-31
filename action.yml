@@ -1,7 +1,25 @@
-name: ChatGPT CodeReviewer
-description: 'A Code Review Action Powered By ChatGPT'
+# The GitHub Action's Marketplace identity.
+#
+# `name` must be unique across every published action, user and organization
+# on GitHub, and GitHub rejects the release at publish time if it is not. It
+# is also the one field that cannot carry someone else's trademark: the
+# previous name and description said "ChatGPT", which is OpenAI's, and which
+# GitHub's Marketplace terms do not allow a third-party listing to use in a
+# way that suggests endorsement.
+#
+# It was inaccurate as well. This Action calls the OpenAI API with a model and
+# an endpoint the user configures (MODEL, OPENAI_API_ENDPOINT), so it is not
+# tied to ChatGPT and never was.
+#
+# The name now matches what the rest of the project already calls itself - the
+# settings pages, the README and the App listing - so a customer meets one
+# name rather than two.
+name: CodeReview AI
+description: 'Reviews pull requests with your own OpenAI key and posts inline comments'
 branding:
-  icon: 'gift'
+  # Feather's pull-request glyph. The previous 'gift' was inherited from the
+  # upstream template and said nothing about what this does.
+  icon: 'git-pull-request'
   color: orange
 runs:
   using: 'node24'
