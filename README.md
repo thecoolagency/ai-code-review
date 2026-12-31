@@ -179,6 +179,24 @@ the sentinel.
 Paths specific to one project, such as this repository's own `action/`, belong
 in that project's settings rather than in the default.
 
+### Privacy and support
+
+A deployment serves its own policy pages, so they are deployed with the code
+they describe:
+
+| Page | Path |
+| ---- | ---- |
+| Privacy policy | `/api/privacy` |
+| Support | `/api/support` |
+
+Both are public and need no sign-in, because a GitHub Marketplace listing
+requires reachable privacy and support URLs — and because someone who cannot
+sign in is exactly the person most likely to need the support page. The
+listing copy itself is in [`docs/marketplace-listing.md`](docs/marketplace-listing.md).
+
+The pages name a support address; a deployment of your own should change it
+in `src/policy-pages.ts` to one you actually read.
+
 ### Hosting the App
 
 | Variable                                   | Description                                                                                                                                                                                                                                                                                                                                                                                     |

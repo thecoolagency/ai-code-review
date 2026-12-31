@@ -1,0 +1,107 @@
+import { readFileSync } from 'node:fs';
+
+import { privacyPage, supportPage } from '../src/policy-pages';
+
+/**
+ * A privacy policy is only worth serving if it is true, and the thing most
+ * likely to make it untrue is a later change to what the App stores. These
+ * tests tie the page to the schema and to the pages' own promises, so that
+ * change breaks a test rather than quietly turning the policy into a
+ * misstatement.
+ */
+describe('the privacy policy', () => {
+  const html = privacyPage();
+
+  test('is indexable, unlike the settings pages', () => {
+    // The Marketplace requires the URL to be publicly reachable; noindex here
+    // would be the one thing that defeats the purpose of the page.
+    expect(html).not.toContain('noindex');
+  });
+
+  test('loads no external resources, as it claims', () => {
+    expect(html).toContain('no external resources');
+    expect(html).not.toMatch(/<script/i);
+    expect(html).not.toMatch(/src="https?:/i);
+    expect(html).not.toMatch(/<link[^>]+stylesheet/i);
+  });
+
+  /**
+   * The claim "only these columns" is checked against the migration rather
+   * than trusted. A column added later without a matching change here fails
+   * this test.
+   */
+  test('accounts for every column the schema actually has', () => {
+    const sql = readFileSync('db/migrations/001_installation_settings.sql', 'utf8');
+    const columns = [
+      ...sql.matchAll(/^\s{2}(\w+)\s+(BIGINT|TEXT|INTEGER|TIMESTAMPTZ)/gm),
+    ].map((match) => match[1]);
+
+    // Guard the guard: if the regex stops matching, the test must fail rather
+    // than vacuously pass on an empty list.
+    expect(columns).toEqual(
+      expect.arrayContaining(['installation_id', 'openai_api_key']),
+    );
+
+    const described: Record<string, RegExp> = {
+      installation_id: /numeric GitHub installation id/,
+      openai_api_key: /OpenAI API key, encrypted/,
+      max_patch_length: /maximum diff size/,
+      ignore_paths: /paths to skip/,
+      created_at: /created and last changed/,
+      updated_at: /created and last changed/,
+    };
+
+    for (const column of columns) {
+      expect(described[column]).toBeDefined();
+      expect(html).toMatch(described[column]);
+    }
+  });
+
+  test('does not claim OpenAI retention is opted out of', () => {
+    // src/chat.ts sends no retention flag, so the honest statement is that
+    // the customer's own OpenAI agreement governs it. If that ever changes,
+    // this is the test that should be updated alongside it.
+    expect(html).toMatch(/does not ask OpenAI to exclude/);
+  });
+
+  test('promises deletion on uninstall, which the bot implements', () => {
+    expect(html).toMatch(/Uninstalling the App deletes the whole row/);
+    expect(readFileSync('src/bot.ts', 'utf8')).toContain(
+      "app.on('installation.deleted'",
+    );
+  });
+
+  test('links support, and support links back', () => {
+    expect(html).toContain('/api/support');
+    expect(supportPage()).toContain('/api/privacy');
+  });
+});
+
+describe('the support page', () => {
+  const html = supportPage();
+
+  test('is indexable and script-free too', () => {
+    expect(html).not.toContain('noindex');
+    expect(html).not.toMatch(/<script/i);
+  });
+
+  test('tells people not to send keys, and what to do if one leaked', () => {
+    expect(html).toMatch(/Never include an API key/);
+    expect(html).toMatch(/revoke it/i);
+  });
+
+  test('names a private channel for security reports', () => {
+    expect(html).toMatch(/report suspected vulnerabilities privately/i);
+  });
+
+  test('covers each reason a review can be absent', () => {
+    for (const reason of [
+      /No key is set/,
+      /Every changed file was skipped/,
+      /diffs were too large/,
+      /rejected or out of quota/,
+    ]) {
+      expect(html).toMatch(reason);
+    }
+  });
+});
