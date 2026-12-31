@@ -12,6 +12,7 @@ import {
   redirect,
   sendHtml,
 } from '../../src/http.js';
+import { describeError } from '../../src/log.js';
 import { errorPage } from '../../src/settings-page.js';
 import { deleteApiKey, putOptions } from '../../src/store.js';
 import { putApiKey } from '../../src/store-write.js';
@@ -168,7 +169,7 @@ export default async function handler(
     // Log the failure, never the submitted key.
     console.error(
       `saving settings for installation ${installationId} failed`,
-      error,
+      describeError(error),
     );
     redirect(res, '/api/settings?notice=failed');
   }

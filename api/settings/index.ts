@@ -6,6 +6,7 @@ import {
   SESSION_COOKIE,
 } from '../../src/github-auth.js';
 import { baseUrl, parseCookies, sendHtml } from '../../src/http.js';
+import { describeError } from '../../src/log.js';
 import {
   errorPage,
   settingsPage,
@@ -71,7 +72,7 @@ export default async function handler(
 
     sendHtml(res, 200, settingsPage(session.login, views, notice));
   } catch (error) {
-    console.error('settings page failed', error);
+    console.error('settings page failed', describeError(error));
     sendHtml(
       res,
       502,

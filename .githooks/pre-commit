@@ -20,13 +20,34 @@ if [ -n "$SKIP_BUNDLE_REBUILD" ]; then
   exit 0
 fi
 
+INPUTS='^(src/|rollup\.config\.cjs|package(-lock)?\.json|tsconfig\.json)'
+
 # Only when the staged change could alter the bundle. src/ is what ncc
 # compiles; the two configs and the dependency set decide how.
-if git diff --cached --name-only --diff-filter=ACMR \
-  | grep -qE '^(src/|rollup\.config\.cjs|package(-lock)?\.json|tsconfig\.json)'; then
+if git diff --cached --name-only --diff-filter=ACMR | grep -qE "$INPUTS"; then
   :
 else
   exit 0
+fi
+
+# npm run build reads the working tree, not the index. With a build input
+# partly staged, it would compile the unstaged version and stage that bundle
+# into a commit containing the staged one - a commit whose bundle does not
+# match its own source, which is the inconsistency this hook exists to
+# prevent, inverted. Measured: staging version A and then editing to version
+# B produced a commit with A's source and B's bundle.
+#
+# Refusing is deliberate. Stashing the unstaged half from inside a hook risks
+# the developer's uncommitted work if anything later fails, and silently
+# building the wrong half is how the bug happened. So the hook stops and the
+# person chooses.
+if git diff --name-only --diff-filter=ACMR | grep -qE "$INPUTS"; then
+  echo "pre-commit: a file the bundle is built from has unstaged changes, so a" >&2
+  echo "            rebuild would not match what you are committing:" >&2
+  git diff --name-only --diff-filter=ACMR | grep -E "$INPUTS" | sed 's/^/              /' >&2
+  echo "            Stage them, stash them, or commit with SKIP_BUNDLE_REBUILD=1" >&2
+  echo "            and rebuild action/ yourself afterwards." >&2
+  exit 1
 fi
 
 echo "pre-commit: src/ changed, rebuilding action/ so the bundle cannot go stale"

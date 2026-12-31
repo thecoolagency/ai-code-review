@@ -1,5 +1,6 @@
 import { Context, Probot } from 'probot';
 import { isIgnored, resolveIgnoreList } from './ignore-defaults.js';
+import { describeError } from './log.js';
 
 import { Chat } from './chat.js';
 import { reportConfigProblems } from './config-check.js';
@@ -161,7 +162,7 @@ export const robot = (app: Probot) => {
         // telling them to set a key they have already set.
         console.error(
           `reading settings for installation ${installationId} failed`,
-          e,
+          describeError(e),
         );
         return null;
       }
@@ -251,7 +252,10 @@ export const robot = (app: Probot) => {
           `_Upgrading from an earlier version? The \`OPENAI_API_KEY\` repository *Actions variable* is no longer read — a repository variable is visible to anyone who can see the repository's settings, which is the wrong place for a credential. Setting the key on the settings page replaces it._`,
       });
     } catch (e) {
-      console.error('could not post the missing-key comment', e);
+      console.error(
+        'could not post the missing-key comment',
+        describeError(e),
+      );
     }
   };
 
@@ -271,7 +275,7 @@ export const robot = (app: Probot) => {
     } catch (e) {
       console.error(
         `could not forget settings for installation ${installationId}`,
-        e,
+        describeError(e),
       );
 
       // Rethrow. Swallowing this returned 200, so GitHub recorded the
@@ -418,12 +422,12 @@ export const robot = (app: Probot) => {
             // to a plain PR comment keeps the review rather than dropping it.
             console.error(
               `anchored comment for ${file.filename} failed, falling back`,
-              e,
+              describeError(e),
             );
             await postFallbackComment(context, file.filename, res);
           }
         } catch (e) {
-          console.error(`review ${file.filename} failed`, e);
+          console.error(`review ${file.filename} failed`, describeError(e));
         }
       }
 

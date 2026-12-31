@@ -17,6 +17,7 @@ import {
   sendHtml,
   setCookie,
 } from '../../src/http.js';
+import { describeError } from '../../src/log.js';
 import { errorPage } from '../../src/settings-page.js';
 
 /** Completes the OAuth flow and establishes the session cookie. */
@@ -62,7 +63,7 @@ export default async function handler(
     redirect(res, '/api/settings');
   } catch (error) {
     // Never surface the provider's message: it can echo the code back.
-    console.error('oauth callback failed', error);
+    console.error('oauth callback failed', describeError(error));
     sendHtml(res, 502, errorPage('GitHub sign-in failed. Please try again.'));
   }
 }

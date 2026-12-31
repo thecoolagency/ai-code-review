@@ -185751,7 +185751,7 @@ function wrappy (fn, cb) {
 
 /***/ }),
 
-/***/ 83132:
+/***/ 33507:
 /***/ ((__unused_webpack_module, __webpack_exports__, __nccwpck_require__) => {
 
 "use strict";
@@ -185928,6 +185928,52 @@ const covers = (filename, entry) => {
 };
 /** Whether a changed file is covered by the ignore list. */
 const isIgnored = (filename, ignoreList) => ignoreList.some((entry) => covers(filename, entry));
+
+;// CONCATENATED MODULE: ./src/log.ts
+/**
+ * How a failed GitHub request is written to the log.
+ *
+ * `console.error('...', e)` on an Octokit error prints the whole error, and
+ * that includes `e.request.body` — the JSON payload of the request. For a
+ * review comment the payload is the review text, which is derived from the
+ * customer's code. Octokit redacts the authorization header but nothing else,
+ * so a 422 on a review comment used to put the review verbatim in the
+ * deployment's logs. Measured, not assumed: a mocked 422 printed
+ * `body: '{"commit_id":...,"body":"<the review>"}'`.
+ *
+ * The privacy policy at /api/privacy states that logs do not record diffs,
+ * review text or keys. This is what makes that true.
+ *
+ * The fields kept are an allowlist rather than a denylist. A denylist means
+ * every future addition to an error shape is logged until someone notices;
+ * an allowlist means it is omitted until someone decides otherwise, which is
+ * the right default for something written to a log this App's operator reads
+ * and its customers cannot.
+ */
+const describeError = (error) => {
+    var _a;
+    if (!(error instanceof Error)) {
+        return String(error);
+    }
+    // The stack is kept: its frames are function names and file positions, not
+    // data, and dropping it would make a genuine bug much harder to place. It
+    // already starts with "Error: <message>", so the message is not repeated.
+    const parts = [(_a = error.stack) !== null && _a !== void 0 ? _a : error.message];
+    const candidate = error;
+    if (typeof candidate.status === 'number') {
+        parts.push(`status ${candidate.status}`);
+    }
+    // The method and URL say which call failed; the body is what must not be
+    // here. Note that a URL can carry a path, which may name a file — the same
+    // thing the policy already says is logged — but never file contents.
+    const request = candidate.request;
+    if (request &&
+        typeof request.method === 'string' &&
+        typeof request.url === 'string') {
+        parts.push(`${request.method} ${request.url}`);
+    }
+    return parts.join(' — ');
+};
 
 ;// CONCATENATED MODULE: ./node_modules/openai/internal/tslib.mjs
 function __classPrivateFieldSet(receiver, state, value, kind, f) {
@@ -199370,6 +199416,7 @@ var store_awaiter = (undefined && undefined.__awaiter) || function (thisArg, _ar
     });
 };
 
+
 let client = null;
 let connecting = null;
 /**
@@ -199449,7 +199496,7 @@ const sql = () => store_awaiter(void 0, void 0, void 0, function* () {
                     yield created.end({ timeout: 5 });
                 }
                 catch (e) {
-                    console.warn('failed to hang up a settings connection abandoned at shutdown', e);
+                    console.warn('failed to hang up a settings connection abandoned at shutdown', describeError(e));
                 }
                 throw new Error('the settings store was closed while connecting');
             }
@@ -199626,6 +199673,7 @@ var bot_awaiter = (undefined && undefined.__awaiter) || function (thisArg, _argu
 
 
 
+
 const APP_PAGE = 'https://github.com/apps/codereview-ai-tca';
 /**
  * Where a customer sets their own key. Falls back to the App's GitHub page
@@ -199739,7 +199787,7 @@ const robot = (app) => {
                 // A store that is configured but unreachable is an operator problem,
                 // not the customer's. Say so in the log and fall through rather than
                 // telling them to set a key they have already set.
-                console.error(`reading settings for installation ${installationId} failed`, e);
+                console.error(`reading settings for installation ${installationId} failed`, describeError(e));
                 return null;
             }
         }
@@ -199817,7 +199865,7 @@ const robot = (app) => {
             });
         }
         catch (e) {
-            console.error('could not post the missing-key comment', e);
+            console.error('could not post the missing-key comment', describeError(e));
         }
     });
     // Forget a customer's key when they uninstall. Keeping credentials for an
@@ -199833,7 +199881,7 @@ const robot = (app) => {
             console.info(`forgot settings for installation ${installationId}`);
         }
         catch (e) {
-            console.error(`could not forget settings for installation ${installationId}`, e);
+            console.error(`could not forget settings for installation ${installationId}`, describeError(e));
             // Rethrow. Swallowing this returned 200, so GitHub recorded the
             // delivery as succeeded and the customer's key stayed in the database
             // with nothing left to prompt another attempt — the one failure mode
@@ -199946,12 +199994,12 @@ const robot = (app) => {
                     // An anchored comment can still be rejected (for example when the
                     // head moved on between the compare and the write). Falling back
                     // to a plain PR comment keeps the review rather than dropping it.
-                    console.error(`anchored comment for ${file.filename} failed, falling back`, e);
+                    console.error(`anchored comment for ${file.filename} failed, falling back`, describeError(e));
                     yield postFallbackComment(context, file.filename, res);
                 }
             }
             catch (e) {
-                console.error(`review ${file.filename} failed`, e);
+                console.error(`review ${file.filename} failed`, describeError(e));
             }
         }
         console.timeEnd('gpt cost');
@@ -207991,7 +208039,7 @@ var __webpack_exports__ = {};
 // This entry need to be wrapped in an IIFE because it need to be isolated against other modules in the chunk.
 (() => {
 const { run } = __nccwpck_require__(93159);
-const { robot } = __nccwpck_require__(83132);
+const { robot } = __nccwpck_require__(33507);
 
 run(robot);
 

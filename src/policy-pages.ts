@@ -70,9 +70,14 @@ export const privacyPage = (): string =>
 
       <h2>What is sent anywhere else</h2>
       <p>Nothing. There is no analytics, no telemetry and no third-party
-      script: the pages this App serves load no external resources at all.
-      Server logs record installation ids and the paths of files that were
-      skipped; they do not record diffs, review text or API keys.</p>
+      script: the pages this App serves load no external resources at all.</p>
+      <p>The deployment's own server logs record what is needed to diagnose a
+      failure: installation ids, the repository and pull request a request
+      concerned, file paths, and the status and message of a failed API call.
+      They do not record file contents, diffs, review text or API keys. Error
+      objects are reduced to those fields before they are logged, rather than
+      printed whole, because printing a failed request whole would include
+      its payload.</p>
 
       <h2>GitHub permissions</h2>
       <p>The App reads pull requests and repository contents in order to fetch

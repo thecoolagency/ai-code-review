@@ -71,6 +71,22 @@ describe('the privacy policy', () => {
     );
   });
 
+  /**
+   * The claim about logs was false when first written and is the reason
+   * src/log.ts exists: an Octokit error printed whole includes its request
+   * body, which for a review comment is the review. The page now also admits
+   * what the logs *do* hold, including the repository and pull request that
+   * a failed call named, since describeError keeps the request URL.
+   */
+  test('describes the logs accurately, in both directions', () => {
+    expect(html).toMatch(/do not record file contents, diffs, review text or API keys/);
+    expect(html).toMatch(/the repository and pull request a request\s+concerned/);
+    expect(html).toMatch(/reduced to those fields before they are logged/);
+
+    // And the code that makes it true is wired in, not merely present.
+    expect(readFileSync('src/bot.ts', 'utf8')).toContain('describeError(e)');
+  });
+
   test('links support, and support links back', () => {
     expect(html).toContain('/api/support');
     expect(supportPage()).toContain('/api/privacy');

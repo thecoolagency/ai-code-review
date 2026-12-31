@@ -1,3 +1,4 @@
+import { describeError } from './log.js';
 import * as envelope from './crypto.js';
 
 type Sql = import('postgres').Sql;
@@ -115,7 +116,7 @@ export const sql = async (): Promise<Sql> => {
           } catch (e) {
             console.warn(
               'failed to hang up a settings connection abandoned at shutdown',
-              e,
+              describeError(e),
             );
           }
 
