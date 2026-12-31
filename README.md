@@ -1,6 +1,6 @@
 # Patchwatch
 
-> Reviews pull requests on an OpenAI-compatible API with your own key, and posts inline comments
+> Reviews pull requests through an OpenAI-compatible API with your own key, and posts inline comments
 
 When a pull request is opened or updated, the bot fetches the diff of each
 changed file, asks the configured OpenAI-compatible API for a brief review,
