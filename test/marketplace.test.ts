@@ -110,6 +110,32 @@ describe('marketplace purchase events', () => {
     deleteKey.mockRestore();
   });
 
+  // The handler guards every field it reads. Those guards were written
+  // blind: nothing exercised them, so a typo in a fallback would have been
+  // invisible. Raised in review on PR #13.
+  //
+  // What matters is not the wording but that the delivery survives. This
+  // handler only logs, and GitHub does not redeliver a failed delivery, so
+  // throwing over a missing log field would permanently lose the
+  // notification it exists to provide.
+  test.each([
+    ['no plan', { account: { login: 'acme-corp', type: 'Organization' } }],
+    ['no account', { plan: { name: 'Free' } }],
+    ['neither', {}],
+    ['a null purchase', null],
+  ])('a payload with %s still logs and does not throw', async (_label, purchase) => {
+    await expect(
+      probot.receive({
+        name: 'marketplace_purchase',
+        payload: { action: 'cancelled', marketplace_purchase: purchase },
+      } as never),
+    ).resolves.not.toThrow();
+
+    const logged = info.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(logged).toContain('marketplace cancelled');
+    expect(logged).toContain('unknown');
+  });
+
   // The payload carries a billing email. The privacy policy says only the
   // account name and plan are recorded, so this holds the log to that.
   test('no other payload field reaches the log', async () => {

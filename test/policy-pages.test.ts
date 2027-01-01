@@ -101,8 +101,8 @@ describe('the privacy policy', () => {
 
     // The page says the account name and plan are recorded. If the handler
     // stops logging them, or starts logging more, the page is no longer true.
-    expect(bot).toContain('purchase.account.login');
-    expect(bot).toContain("purchase.plan?.name ?? 'unknown'");
+    expect(bot).toContain("account?.login ?? 'unknown'");
+    expect(bot).toContain("purchase?.plan?.name ?? 'unknown'");
 
     // The page promises a cancellation leaves stored settings alone. Pin that
     // the handler reaches for neither deletion path.

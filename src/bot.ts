@@ -321,9 +321,26 @@ export const robot = (app: Probot) => {
       // The account login and plan are the whole point of the notification:
       // without them the publisher knows a plan changed but not whose. Nothing
       // else from the payload is recorded, and the privacy policy says so.
+      //
+      // Every field is read defensively even though the webhook types mark
+      // account and plan as required, because of what throwing here would
+      // cost. This handler does nothing but log. If a payload ever arrived
+      // without one of these, an unguarded read would throw, Probot would
+      // answer 500, and — as the installation.deleted comment above spells
+      // out — GitHub does not redeliver a failed delivery on its own. So the
+      // publisher would permanently lose the notification of a plan change in
+      // exchange for one log line being complete. A degraded line that says
+      // `unknown` is strictly better than no line at all.
+      //
+      // An earlier version guarded plan and not account, which was the worst
+      // of both: it implied the field could be missing while leaving the
+      // neighbouring read able to throw. Raised in review on PR #13.
+      const account = purchase?.account;
+
       console.info(
-        `marketplace ${action}: ${purchase.account.login} ` +
-          `(${purchase.account.type}) on plan ${purchase.plan?.name ?? 'unknown'}`,
+        `marketplace ${action ?? 'unknown'}: ${account?.login ?? 'unknown'} ` +
+          `(${account?.type ?? 'unknown'}) on plan ` +
+          `${purchase?.plan?.name ?? 'unknown'}`,
       );
     },
   );
