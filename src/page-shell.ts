@@ -11,6 +11,22 @@ import { escapeHtml } from './http.js';
  * rather than a constant baked into the shell.
  */
 
+/**
+ * The product name, in one place.
+ *
+ * It was in seven: two policy page titles, four settings page titles and two
+ * headings. Renaming the Action to "TCA Patchwatch" in action.yml changed one
+ * of those and left the rest saying "Patchwatch", so a customer arriving from
+ * the Marketplace met one name on the listing and another on the page they
+ * landed on. action.yml's own comment asks for the name to stay aligned with
+ * the settings pages, the README and the listing; a comment could not enforce
+ * it, and a constant can.
+ *
+ * action.yml cannot import this, being YAML GitHub reads directly, so a test
+ * asserts the two agree rather than trusting anyone to remember.
+ */
+export const PRODUCT_NAME = 'TCA Patchwatch';
+
 const STYLES = `
   :root { color-scheme: light dark; }
   * { box-sizing: border-box; }

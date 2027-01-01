@@ -1,4 +1,4 @@
-import { layout } from './page-shell.js';
+import { layout, PRODUCT_NAME } from './page-shell.js';
 
 /**
  * The privacy and support pages.
@@ -26,7 +26,7 @@ const REPOSITORY = 'https://github.com/thecoolagency/ai-code-review';
 
 export const privacyPage = (): string =>
   layout(
-    'Privacy — Patchwatch',
+    `Privacy — ${PRODUCT_NAME}`,
     `
     <h1>Privacy</h1>
     <p class="lede muted">What this App stores, what it sends elsewhere, and
@@ -121,7 +121,7 @@ export const privacyPage = (): string =>
 
 export const supportPage = (): string =>
   layout(
-    'Support — Patchwatch',
+    `Support — ${PRODUCT_NAME}`,
     `
     <h1>Support</h1>
     <p class="lede muted">How to get help, and what to try first.</p>

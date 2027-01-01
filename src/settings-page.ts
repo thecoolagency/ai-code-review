@@ -1,5 +1,5 @@
 import { escapeHtml } from './http.js';
-import { layout } from './page-shell.js';
+import { layout, PRODUCT_NAME } from './page-shell.js';
 import { inheritedIgnoreText } from './ignore-defaults.js';
 import type { Installation } from './github-auth.js';
 
@@ -19,9 +19,9 @@ export type InstallationView = Installation & {
 
 export const signInPage = (loginUrl: string, reason?: string): string =>
   layout(
-    'Sign in — Patchwatch',
+    `Sign in — ${PRODUCT_NAME}`,
     `
-    <h1>Patchwatch</h1>
+    <h1>${PRODUCT_NAME}</h1>
     <p class="lede muted">Set the OpenAI key used to review your pull requests.</p>
     ${reason ? `<div class="notice bad">${escapeHtml(reason)}</div>` : ''}
     <section>
@@ -34,7 +34,7 @@ export const signInPage = (loginUrl: string, reason?: string): string =>
 
 export const errorPage = (message: string): string =>
   layout(
-    'Patchwatch',
+    PRODUCT_NAME,
     `<h1>Something went wrong</h1>
      <div class="notice bad">${escapeHtml(message)}</div>
      <footer><a href="/api/settings">Back to settings</a></footer>`,
@@ -117,9 +117,9 @@ export const settingsPage = (
   notice?: { kind: 'ok' | 'bad'; message: string },
 ): string =>
   layout(
-    'Settings — Patchwatch',
+    `Settings — ${PRODUCT_NAME}`,
     `
-    <h1>Patchwatch</h1>
+    <h1>${PRODUCT_NAME}</h1>
     <p class="lede muted">Signed in as ${escapeHtml(login)}.</p>
     ${
       notice

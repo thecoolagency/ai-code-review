@@ -1,4 +1,4 @@
-# Patchwatch
+# TCA Patchwatch
 
 > Reviews pull requests through an OpenAI-compatible API with your own key, and posts inline comments
 
