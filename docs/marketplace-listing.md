@@ -36,7 +36,7 @@ considerably more awkward than transferring an unlisted one.
 ## Listing name
 
 ```
-TCA Patchwatch
+TCA Pathwatch
 ```
 
 ## Short description
@@ -77,7 +77,7 @@ Free.
 The paragraph under the feature card. Two or three sentences.
 
 ```
-TCA Patchwatch reviews every pull request and leaves inline comments on what it
+TCA Pathwatch reviews every pull request and leaves inline comments on what it
 finds. It runs on your own OpenAI API key, so the cost is yours, transparent,
 and capped by limits you set — and your code is never reviewed on someone
 else's account.
@@ -93,7 +93,7 @@ level-three header; this is 998 across four. An earlier draft ran to 1,376
 and would have been rejected, so trim rather than add when editing it.
 
 ```markdown
-TCA Patchwatch reads each pull request's diff and posts findings as inline
+TCA Pathwatch reads each pull request's diff and posts findings as inline
 comments, on the lines they concern.
 
 ### Your key, your account

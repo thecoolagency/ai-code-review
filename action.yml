@@ -14,7 +14,7 @@
 #
 # Keep it aligned with the settings pages, the README and the listing, so a
 # customer meets one name rather than two.
-name: TCA Patchwatch
+name: TCA Pathwatch
 description: 'Reviews pull requests through an OpenAI-compatible API with your own key, and posts inline comments'
 branding:
   # Feather's pull-request glyph. The previous 'gift' was inherited from the

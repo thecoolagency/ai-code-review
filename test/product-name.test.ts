@@ -4,13 +4,18 @@ import { PRODUCT_NAME } from '../src/page-shell';
 /**
  * The name has to be the same in four places a customer can reach: the
  * Action's Marketplace entry, the listing, the README, and the pages the App
- * serves. It drifted once — action.yml was renamed to "TCA Patchwatch" and
- * the other three were left saying "Patchwatch" — so a customer arriving
- * from the Marketplace met one name on the entry and another on the page.
+ * serves. It drifted once, when a rename touched action.yml and left the
+ * other three behind, so a customer arriving from the Marketplace met one
+ * name on the entry and another on the page.
  *
  * action.yml and the Markdown cannot import the constant, so this asserts
  * they agree with it. A comment asking people to keep them aligned is what
  * was there before, and it did not work.
+ *
+ * Nothing below spells the name out. An earlier version of the hardcoding
+ * guard searched for the literal `Patchwatch`, which made the guard itself
+ * the thing it was guarding against: the next rename would have left it
+ * searching for a name no longer in use, passing while catching nothing.
  */
 describe('the product name is the same everywhere', () => {
   test('action.yml matches PRODUCT_NAME', () => {
@@ -31,14 +36,24 @@ describe('the product name is the same everywhere', () => {
   });
 
   test('no page hardcodes a name instead of using the constant', () => {
-    // The pages build their titles from PRODUCT_NAME. A literal here is how
-    // the drift happened, so fail on one rather than wait to be told.
+    // The pages build their titles from PRODUCT_NAME. A literal is how the
+    // drift happened, so fail on one rather than wait to be told.
+    //
+    // Both the whole name and its distinctive last word are derived from the
+    // constant, never written out. The last word matters on its own: the
+    // drift that actually happened left the pages saying the bare product
+    // word while action.yml carried the prefixed form.
+    const fragments = [PRODUCT_NAME, PRODUCT_NAME.split(' ').at(-1)!];
+
     for (const file of ['src/settings-page.ts', 'src/policy-pages.ts']) {
       const text = readFileSync(file, 'utf8');
-      expect({ file, hits: [...text.matchAll(/Patchwatch/g)].length }).toEqual({
-        file,
-        hits: 0,
-      });
+      for (const fragment of fragments) {
+        expect({ file, fragment, found: text.includes(fragment) }).toEqual({
+          file,
+          fragment,
+          found: false,
+        });
+      }
     }
   });
 

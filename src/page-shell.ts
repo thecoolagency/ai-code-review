@@ -15,17 +15,21 @@ import { escapeHtml } from './http.js';
  * The product name, in one place.
  *
  * It was in seven: two policy page titles, four settings page titles and two
- * headings. Renaming the Action to "TCA Patchwatch" in action.yml changed one
- * of those and left the rest saying "Patchwatch", so a customer arriving from
- * the Marketplace met one name on the listing and another on the page they
- * landed on. action.yml's own comment asks for the name to stay aligned with
- * the settings pages, the README and the listing; a comment could not enforce
- * it, and a constant can.
+ * headings. A rename touched action.yml and left the rest behind, so a
+ * customer arriving from the Marketplace met one name on the entry and
+ * another on the page they landed on. action.yml's own comment asked for the
+ * name to stay aligned with the settings pages, the README and the listing;
+ * a comment could not enforce it, and a constant can.
  *
- * action.yml cannot import this, being YAML GitHub reads directly, so a test
- * asserts the two agree rather than trusting anyone to remember.
+ * It has now been renamed twice, which is the argument for keeping it here
+ * rather than recording each spelling in prose: the next change is this line
+ * and nothing else.
+ *
+ * action.yml, the README and the listing are not TypeScript and cannot import
+ * this, so a test asserts they agree with it rather than trusting anyone to
+ * remember.
  */
-export const PRODUCT_NAME = 'TCA Patchwatch';
+export const PRODUCT_NAME = 'TCA Pathwatch';
 
 const STYLES = `
   :root { color-scheme: light dark; }
